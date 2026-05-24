@@ -7,72 +7,72 @@ import (
 )
 
 type PromoCode struct {
-	ID          uint           `gorm:"primarykey" json:"id"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
-	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
-	
+	ID        uint           `gorm:"primarykey" json:"id"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
+
 	// Code Details
-	Code        string         `gorm:"uniqueIndex;not null" json:"code"`
-	Description string         `json:"description"`
-	Type        string         `gorm:"not null" json:"type"` // percentage, fixed
-	
+	Code        string `gorm:"uniqueIndex;not null" json:"code"`
+	Description string `json:"description"`
+	Type        string `gorm:"not null" json:"type"` // percentage, fixed
+
 	// Discount
-	DiscountPercent float64    `json:"discount_percent"` // For percentage type
-	DiscountAmount  float64    `json:"discount_amount"`  // For fixed type
-	MaxDiscount     float64    `json:"max_discount"`     // Max discount for percentage
-	MinPurchase     float64    `json:"min_purchase"`     // Minimum purchase amount
-	
+	DiscountPercent float64 `json:"discount_percent"` // For percentage type
+	DiscountAmount  float64 `json:"discount_amount"`  // For fixed type
+	MaxDiscount     float64 `json:"max_discount"`     // Max discount for percentage
+	MinPurchase     float64 `json:"min_purchase"`     // Minimum purchase amount
+
 	// Usage Limits
-	MaxUses         int        `json:"max_uses"`          // 0 = unlimited
-	UsedCount       int        `gorm:"default:0" json:"used_count"`
-	MaxUsesPerUser  int        `json:"max_uses_per_user"` // 0 = unlimited
-	
+	MaxUses        int `json:"max_uses"` // 0 = unlimited
+	UsedCount      int `gorm:"default:0" json:"used_count"`
+	MaxUsesPerUser int `json:"max_uses_per_user"` // 0 = unlimited
+
 	// Validity
-	StartsAt        time.Time  `json:"starts_at"`
-	ExpiresAt       time.Time  `json:"expires_at"`
-	IsActive        bool       `gorm:"default:true" json:"is_active"`
-	
+	StartsAt  time.Time `json:"starts_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+	IsActive  bool      `gorm:"default:true" json:"is_active"`
+
 	// Restrictions
-	ApplicablePlans string     `json:"applicable_plans"` // Comma-separated: basic,premium
-	FirstTimeOnly   bool       `gorm:"default:false" json:"first_time_only"`
-	
+	ApplicablePlans string `json:"applicable_plans"` // Comma-separated: basic,premium
+	FirstTimeOnly   bool   `gorm:"default:false" json:"first_time_only"`
+
 	// Relations
-	UsageHistory    []PromoUsage `gorm:"foreignKey:PromoCodeID" json:"usage_history,omitempty"`
+	UsageHistory []PromoUsage `gorm:"foreignKey:PromoCodeID" json:"usage_history,omitempty"`
 }
 
 type PromoUsage struct {
-	ID          uint      `gorm:"primarykey" json:"id"`
-	CreatedAt   time.Time `json:"created_at"`
-	
-	PromoCodeID uint      `gorm:"not null;index" json:"promo_code_id"`
+	ID        uint      `gorm:"primarykey" json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+
+	PromoCodeID uint      `gorm:"not null;index;index:idx_promo_code_user" json:"promo_code_id"`
 	PromoCode   PromoCode `gorm:"foreignKey:PromoCodeID" json:"promo_code,omitempty"`
-	
-	UserID      uint      `gorm:"not null;index" json:"user_id"`
-	User        User      `gorm:"foreignKey:UserID" json:"user,omitempty"`
-	
-	OrderID     uint      `gorm:"not null;index" json:"order_id"`
-	Order       Order     `gorm:"foreignKey:OrderID" json:"order,omitempty"`
-	
+
+	UserID uint `gorm:"not null;index;index:idx_promo_code_user" json:"user_id"`
+	User   User `gorm:"foreignKey:UserID" json:"user,omitempty"`
+
+	OrderID uint  `gorm:"not null;index" json:"order_id"`
+	Order   Order `gorm:"foreignKey:OrderID" json:"order,omitempty"`
+
 	DiscountAmount float64 `json:"discount_amount"`
 }
 
 // IsValid checks if promo code is valid
 func (p *PromoCode) IsValid() bool {
 	now := time.Now()
-	
+
 	if !p.IsActive {
 		return false
 	}
-	
+
 	if now.Before(p.StartsAt) || now.After(p.ExpiresAt) {
 		return false
 	}
-	
+
 	if p.MaxUses > 0 && p.UsedCount >= p.MaxUses {
 		return false
 	}
-	
+
 	return true
 }
 
@@ -81,7 +81,7 @@ func (p *PromoCode) CanBeUsedBy(db *gorm.DB, userID uint) bool {
 	if !p.IsValid() {
 		return false
 	}
-	
+
 	// Check if first time only
 	if p.FirstTimeOnly {
 		var orderCount int64
@@ -90,7 +90,7 @@ func (p *PromoCode) CanBeUsedBy(db *gorm.DB, userID uint) bool {
 			return false
 		}
 	}
-	
+
 	// Check max uses per user
 	if p.MaxUsesPerUser > 0 {
 		var usageCount int64
@@ -99,7 +99,7 @@ func (p *PromoCode) CanBeUsedBy(db *gorm.DB, userID uint) bool {
 			return false
 		}
 	}
-	
+
 	return true
 }
 
@@ -108,9 +108,9 @@ func (p *PromoCode) CalculateDiscount(amount float64) float64 {
 	if amount < p.MinPurchase {
 		return 0
 	}
-	
+
 	var discount float64
-	
+
 	if p.Type == "percentage" {
 		discount = amount * (p.DiscountPercent / 100)
 		if p.MaxDiscount > 0 && discount > p.MaxDiscount {
@@ -119,12 +119,12 @@ func (p *PromoCode) CalculateDiscount(amount float64) float64 {
 	} else {
 		discount = p.DiscountAmount
 	}
-	
+
 	// Discount cannot exceed amount
 	if discount > amount {
 		discount = amount
 	}
-	
+
 	return discount
 }
 
@@ -141,10 +141,10 @@ func (p *PromoCode) RecordUsage(db *gorm.DB, userID, orderID uint, discountAmoun
 		OrderID:        orderID,
 		DiscountAmount: discountAmount,
 	}
-	
+
 	if err := db.Create(&usage).Error; err != nil {
 		return err
 	}
-	
+
 	return p.IncrementUsage(db)
 }

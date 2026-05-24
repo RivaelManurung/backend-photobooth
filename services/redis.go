@@ -15,7 +15,7 @@ type RedisService struct {
 	ctx    context.Context
 }
 
-func NewRedisService(cfg *config.Config) *RedisService {
+func NewRedisService(cfg *config.Config) (*RedisService, error) {
 	addr := cfg.Redis.Addr
 	if addr == "" {
 		addr = fmt.Sprintf("%s:%s", cfg.Redis.Host, cfg.Redis.Port)
@@ -30,8 +30,7 @@ func NewRedisService(cfg *config.Config) *RedisService {
 
 	// Test connection
 	if err := client.Ping(ctx).Err(); err != nil {
-		fmt.Printf("Redis connection failed: %v\n", err)
-		return nil
+		return nil, fmt.Errorf("redis connection failed: %w", err)
 	}
 
 	fmt.Println("✅ Redis connected successfully")
@@ -39,7 +38,7 @@ func NewRedisService(cfg *config.Config) *RedisService {
 	return &RedisService{
 		client: client,
 		ctx:    ctx,
-	}
+	}, nil
 }
 
 // Client exposes the underlying Redis client for infrastructure services such as queues.
@@ -271,7 +270,7 @@ func (c *CacheService) RateLimitCheck(userID uint, limit int, window time.Durati
 
 	if count == 1 {
 		// First request, set expiration
-		c.redis.SetExpire(key, window)
+		_ = c.redis.SetExpire(key, window)
 	}
 
 	return count <= int64(limit), nil

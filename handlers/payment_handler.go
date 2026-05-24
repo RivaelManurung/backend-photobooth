@@ -5,6 +5,7 @@ import (
 	"backendphotobooth/database"
 	"backendphotobooth/middleware"
 	"backendphotobooth/models"
+	"backendphotobooth/utils"
 	"fmt"
 	"net/http"
 	"time"
@@ -24,7 +25,7 @@ func NewPaymentHandler(cfg *config.Config) *PaymentHandler {
 func (h *PaymentHandler) CreateSubscriptionOrder(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
@@ -35,7 +36,7 @@ func (h *PaymentHandler) CreateSubscriptionOrder(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
@@ -69,7 +70,7 @@ func (h *PaymentHandler) CreateSubscriptionOrder(c *gin.Context) {
 	order.EndDate = &endDate
 
 	if err := database.DB.Create(&order).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create order"})
+		utils.InternalError(c, "Failed to create order", err)
 		return
 	}
 
@@ -94,18 +95,18 @@ func (h *PaymentHandler) CreatePhotoboothOrder(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	var session models.Session
 	if err := database.DB.Where("session_id = ?", req.SessionID).Preload("Template").First(&session).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Session not found"})
+		utils.NotFound(c, "Session not found")
 		return
 	}
 
 	if !session.Template.IsPremium {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "This session is already free"})
+		utils.BadRequest(c, "This session is already free")
 		return
 	}
 
@@ -131,7 +132,7 @@ func (h *PaymentHandler) CreatePhotoboothOrder(c *gin.Context) {
 	}
 
 	if err := database.DB.Create(&order).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create order"})
+		utils.InternalError(c, "Failed to create order", err)
 		return
 	}
 
@@ -153,7 +154,7 @@ func (h *PaymentHandler) CreatePhotoboothOrder(c *gin.Context) {
 func (h *PaymentHandler) GetOrders(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
@@ -161,7 +162,7 @@ func (h *PaymentHandler) GetOrders(c *gin.Context) {
 	if err := database.DB.Where("user_id = ?", user.ID).
 		Order("created_at DESC").
 		Find(&orders).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch orders"})
+		utils.InternalError(c, "Failed to fetch orders", err)
 		return
 	}
 
@@ -178,14 +179,14 @@ func (h *PaymentHandler) GetOrder(c *gin.Context) {
 	if err := database.DB.Where("id = ?", id).
 		Preload("Transactions").
 		First(&order).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Order not found"})
+		utils.NotFound(c, "Order not found")
 		return
 	}
 
 	// Ownership check if user is logged in
 	if order.UserID > 0 {
 		if user == nil || order.UserID != user.ID {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+			utils.Forbidden(c, "Access denied")
 			return
 		}
 	}
@@ -199,7 +200,7 @@ func (h *PaymentHandler) WebhookStripe(c *gin.Context) {
 
 	var payload map[string]interface{}
 	if err := c.ShouldBindJSON(&payload); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
@@ -224,7 +225,7 @@ func (h *PaymentHandler) WebhookMidtrans(c *gin.Context) {
 
 	var payload map[string]interface{}
 	if err := c.ShouldBindJSON(&payload); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
@@ -233,7 +234,7 @@ func (h *PaymentHandler) WebhookMidtrans(c *gin.Context) {
 
 	var order models.Order
 	if err := database.DB.Where("order_number = ?", orderID).First(&order).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Order not found"})
+		utils.NotFound(c, "Order not found")
 		return
 	}
 
@@ -247,7 +248,7 @@ func (h *PaymentHandler) WebhookMidtrans(c *gin.Context) {
 	case "capture", "settlement":
 		h.processSuccessfulOrder(&order)
 	case "deny", "cancel", "expire":
-		order.MarkAsFailed(database.DB, "Payment "+transactionStatus)
+		_ = order.MarkAsFailed(database.DB, "Payment "+transactionStatus)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"received": true})
@@ -257,7 +258,7 @@ func (h *PaymentHandler) WebhookMidtrans(c *gin.Context) {
 func (h *PaymentHandler) CancelOrder(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
@@ -265,17 +266,30 @@ func (h *PaymentHandler) CancelOrder(c *gin.Context) {
 
 	var order models.Order
 	if err := database.DB.Where("id = ? AND user_id = ?", id, user.ID).First(&order).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Order not found"})
+		utils.NotFound(c, "Order not found")
 		return
 	}
 
 	if order.Status != "pending" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Cannot cancel this order"})
+		utils.BadRequest(c, "Cannot cancel this order")
 		return
 	}
 
-	order.Status = "cancelled"
+	order.Status = models.OrderStatusCancelled
 	database.DB.Save(&order)
+
+	// Explicit audit log for order cancellation
+	auditLog := &models.AuditLog{
+		UserID:     &user.ID,
+		ActorEmail: user.Email,
+		Action:     "CANCEL_ORDER",
+		Resource:   "order",
+		ResourceID: id,
+		Status:     "success",
+		IPAddress:  c.ClientIP(),
+	}
+	_ = auditLog.SetNewValues(gin.H{"status": models.OrderStatusCancelled})
+	_ = models.CreateAuditLog(database.DB, auditLog)
 
 	c.JSON(http.StatusOK, gin.H{"message": "Order cancelled successfully"})
 }
@@ -321,7 +335,7 @@ func (h *PaymentHandler) handleFailedPayment(payload map[string]interface{}) {
 
 func (h *PaymentHandler) processSuccessfulOrder(order *models.Order) {
 	// Mark order as paid
-	order.MarkAsPaid(database.DB)
+	_ = order.MarkAsPaid(database.DB)
 
 	// Update user subscription if it's a subscription order
 	if order.IsSubscriptionOrder() {
@@ -359,10 +373,10 @@ func (h *PaymentHandler) GetPricingPlans(c *gin.Context) {
 			},
 		},
 		{
-			"id":          "basic",
-			"name":        "Basic",
-			"description": "For casual users",
-			"price":       49000,
+			"id":           "basic",
+			"name":         "Basic",
+			"description":  "For casual users",
+			"price":        49000,
 			"yearly_price": 490000,
 			"features": []string{
 				"50 photos per month",
@@ -373,10 +387,10 @@ func (h *PaymentHandler) GetPricingPlans(c *gin.Context) {
 			},
 		},
 		{
-			"id":          "premium",
-			"name":        "Premium",
-			"description": "For power users",
-			"price":       99000,
+			"id":           "premium",
+			"name":         "Premium",
+			"description":  "For power users",
+			"price":        99000,
 			"yearly_price": 990000,
 			"features": []string{
 				"Unlimited photos",

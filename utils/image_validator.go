@@ -15,7 +15,7 @@ import (
 )
 
 type ValidationConfig struct {
-	MaxFileSize    int64
+	MaxFileSize      int64
 	AllowedMimeTypes []string
 }
 
@@ -62,10 +62,33 @@ func ValidateImageUpload(fileHeader *multipart.FileHeader, config ValidationConf
 		return fmt.Errorf("invalid image format or corrupted file: %w", err)
 	}
 
-	// 6. Safe filename
-	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
+	// 6. Double extension check
+	filename := fileHeader.Filename
+	parts := strings.Split(filename, ".")
+	if len(parts) > 2 {
+		return fmt.Errorf("multiple extensions are not allowed")
+	}
+
+	// 7. Safe filename and extension check
+	ext := strings.ToLower(filepath.Ext(filename))
 	if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" {
 		return fmt.Errorf("file extension %s is not allowed", ext)
+	}
+
+	// 8. Extension must match MIME type
+	switch mimeType {
+	case "image/jpeg":
+		if ext != ".jpg" && ext != ".jpeg" {
+			return fmt.Errorf("extension does not match image/jpeg mime type")
+		}
+	case "image/png":
+		if ext != ".png" {
+			return fmt.Errorf("extension does not match image/png mime type")
+		}
+	case "image/webp":
+		if ext != ".webp" {
+			return fmt.Errorf("extension does not match image/webp mime type")
+		}
 	}
 
 	return nil

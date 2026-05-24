@@ -22,16 +22,13 @@ type PhotoHandler struct {
 	sessionService *services.SessionService
 }
 
-func NewPhotoHandler(storage *services.StorageService, processor *services.ImageProcessor, sessionService *services.SessionService) *PhotoHandler {
+func NewPhotoHandler(storage *services.StorageService, processor *services.ImageProcessor, queue *services.QueueService, sessionService *services.SessionService) *PhotoHandler {
 	return &PhotoHandler{
 		storageService: storage,
 		imageProcessor: processor,
+		queueService:   queue,
 		sessionService: sessionService,
 	}
-}
-
-func (h *PhotoHandler) SetQueueService(queue *services.QueueService) {
-	h.queueService = queue
 }
 
 // UploadPhoto handles photo upload
@@ -41,7 +38,7 @@ func (h *PhotoHandler) UploadPhoto(c *gin.Context) {
 	// Get form data
 	file, err := c.FormFile("photo")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "No file uploaded"})
+		utils.BadRequest(c, "No file uploaded")
 		return
 	}
 
@@ -55,45 +52,51 @@ func (h *PhotoHandler) UploadPhoto(c *gin.Context) {
 	var session models.Session
 	if sessionID != "" {
 		if err := database.DB.Where("session_id = ?", sessionID).First(&session).Error; err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Session not found"})
+			utils.NotFound(c, "Session not found")
 			return
 		}
 
 		// Ownership/Token Validation
 		if session.UserID != nil {
 			if user == nil || *session.UserID != user.ID {
-				c.JSON(http.StatusForbidden, gin.H{"error": "Access denied to session"})
+				utils.Forbidden(c, "Access denied to session")
 				return
 			}
 		} else if session.Token != sessionToken {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid session token"})
+			utils.Unauthorized(c, "Invalid session token")
 			return
 		}
 
-		// State Validation
+		// Check if session is expired
+		if session.IsExpired() {
+			utils.BadRequest(c, "Session has expired")
+			return
+		}
+
+		// Validate state
 		if err := h.sessionService.ValidateStateAction(&session, "upload"); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			utils.BadRequest(c, err.Error())
 			return
 		}
 	} else if user == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: session_id or login required"})
+		utils.Unauthorized(c, "Unauthorized: session_id or login required")
 		return
 	}
 
 	// 2. Validate Image Content
 	config := utils.ValidationConfig{
-		MaxFileSize: 10 * 1024 * 1024, // 10MB default
+		MaxFileSize:      10 * 1024 * 1024, // 10MB default
 		AllowedMimeTypes: []string{"image/jpeg", "image/png", "image/webp"},
 	}
 	if err := utils.ValidateImageUpload(file, config); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid image: " + err.Error()})
+		utils.BadRequest(c, "invalid image: "+err.Error())
 		return
 	}
 
 	// 3. Upload file
 	url, err := h.storageService.UploadFile(file, "photos")
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "upload failed: " + err.Error()})
+		utils.InternalError(c, "upload failed", err)
 		return
 	}
 
@@ -134,13 +137,13 @@ func (h *PhotoHandler) UploadPhoto(c *gin.Context) {
 	}
 
 	if err := database.DB.Create(&photo).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create photo record"})
+		utils.InternalError(c, "Failed to create photo record", err)
 		return
 	}
 
 	// Update session photo count
 	if session.ID > 0 {
-		session.IncrementPhotoCount(database.DB)
+		_ = session.IncrementPhotoCount(database.DB)
 	}
 
 	if h.queueService != nil {
@@ -149,6 +152,9 @@ func (h *PhotoHandler) UploadPhoto(c *gin.Context) {
 			photo.ProcessingError = "failed to enqueue processing job"
 			photo.Status = "failed"
 			database.DB.Save(&photo)
+		} else {
+			// Also enqueue AI analysis
+			_ = h.queueService.EnqueueAIAnalysis(c.Request.Context(), photo.ID)
 		}
 	} else {
 		go func() {
@@ -180,7 +186,7 @@ func (h *PhotoHandler) UploadPhoto(c *gin.Context) {
 func (h *PhotoHandler) GetPhotos(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
@@ -209,7 +215,7 @@ func (h *PhotoHandler) GetPhotos(c *gin.Context) {
 	query.Model(&models.Photo{}).Count(&total)
 
 	if err := query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&photos).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch photos"})
+		utils.InternalError(c, "Failed to fetch photos", err)
 		return
 	}
 
@@ -234,24 +240,24 @@ func (h *PhotoHandler) GetPhoto(c *gin.Context) {
 
 	var photo models.Photo
 	if err := database.DB.Preload("Template").Preload("User").First(&photo, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Photo not found"})
+		utils.NotFound(c, "Photo not found")
 		return
 	}
 
 	// Check access
 	user, _ := middleware.GetCurrentUser(c)
 	if user == nil && !photo.IsPublic {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		utils.Forbidden(c, "Access denied")
 		return
 	}
 
 	if user != nil && !photo.CanBeAccessedBy(user.ID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		utils.Forbidden(c, "Access denied")
 		return
 	}
 
 	// Increment view count
-	photo.IncrementView(database.DB)
+	_ = photo.IncrementView(database.DB)
 
 	// Convert URLs to presigned URLs
 	photo.OriginalURL = h.storageService.GetFileURL(photo.OriginalURL)
@@ -265,7 +271,7 @@ func (h *PhotoHandler) GetPhoto(c *gin.Context) {
 func (h *PhotoHandler) DeletePhoto(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
@@ -273,24 +279,24 @@ func (h *PhotoHandler) DeletePhoto(c *gin.Context) {
 
 	var photo models.Photo
 	if err := database.DB.First(&photo, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Photo not found"})
+		utils.NotFound(c, "Photo not found")
 		return
 	}
 
 	// Check ownership
 	if !photo.IsOwnedBy(user.ID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		utils.Forbidden(c, "Access denied")
 		return
 	}
 
 	// Delete files
-	h.storageService.DeleteFile(photo.OriginalURL)
-	h.storageService.DeleteFile(photo.ProcessedURL)
-	h.storageService.DeleteFile(photo.ThumbnailURL)
+	_ = h.storageService.DeleteFile(photo.OriginalURL)
+	_ = h.storageService.DeleteFile(photo.ProcessedURL)
+	_ = h.storageService.DeleteFile(photo.ThumbnailURL)
 
 	// Delete record
 	if err := database.DB.Delete(&photo).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete photo"})
+		utils.InternalError(c, "Failed to delete photo", err)
 		return
 	}
 
@@ -303,23 +309,23 @@ func (h *PhotoHandler) DownloadPhoto(c *gin.Context) {
 
 	var photo models.Photo
 	if err := database.DB.First(&photo, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Photo not found"})
+		utils.NotFound(c, "Photo not found")
 		return
 	}
 
 	// Check access
 	user, _ := middleware.GetCurrentUser(c)
 	if user == nil && !photo.IsPublic {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		utils.Forbidden(c, "Access denied")
 		return
 	}
 	if user != nil && !photo.CanBeAccessedBy(user.ID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		utils.Forbidden(c, "Access denied")
 		return
 	}
 
 	// Increment download count
-	photo.IncrementDownload(database.DB)
+	_ = photo.IncrementDownload(database.DB)
 
 	// Serve file
 	c.File("." + photo.ProcessedURL)
@@ -329,7 +335,7 @@ func (h *PhotoHandler) DownloadPhoto(c *gin.Context) {
 func (h *PhotoHandler) ToggleFavorite(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
@@ -337,12 +343,12 @@ func (h *PhotoHandler) ToggleFavorite(c *gin.Context) {
 
 	var photo models.Photo
 	if err := database.DB.First(&photo, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Photo not found"})
+		utils.NotFound(c, "Photo not found")
 		return
 	}
 
 	if !photo.IsOwnedBy(user.ID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		utils.Forbidden(c, "Access denied")
 		return
 	}
 
@@ -364,7 +370,7 @@ func (h *PhotoHandler) ToggleFavorite(c *gin.Context) {
 func (h *PhotoHandler) CreatePhotoStrip(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
@@ -375,26 +381,26 @@ func (h *PhotoHandler) CreatePhotoStrip(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	// Get photos
 	var photos []models.Photo
 	if err := database.DB.Where("id IN ? AND user_id = ?", req.PhotoIDs, user.ID).Find(&photos).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch photos"})
+		utils.InternalError(c, "Failed to fetch photos", err)
 		return
 	}
 
 	if len(photos) != len(req.PhotoIDs) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Some photos not found or access denied"})
+		utils.BadRequest(c, "Some photos not found or access denied")
 		return
 	}
 
 	// Get template
 	var template models.Template
 	if err := database.DB.First(&template, req.TemplateID).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Template not found"})
+		utils.NotFound(c, "Template not found")
 		return
 	}
 
@@ -407,7 +413,7 @@ func (h *PhotoHandler) CreatePhotoStrip(c *gin.Context) {
 	// Create strip
 	stripPath, err := h.imageProcessor.CreatePhotoStrip(photoPaths, &template)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create photo strip"})
+		utils.InternalError(c, "Failed to create photo strip", err)
 		return
 	}
 
@@ -434,7 +440,7 @@ func (h *PhotoHandler) CreatePhotoStrip(c *gin.Context) {
 	stripPhoto.CustomData = string(customDataJSON)
 
 	if err := database.DB.Create(&stripPhoto).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save strip"})
+		utils.InternalError(c, "Failed to save strip", err)
 		return
 	}
 
@@ -460,7 +466,7 @@ func (h *PhotoHandler) UploadPublicStrip(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "image_base64 is required"})
+		utils.BadRequest(c, "image_base64 is required")
 		return
 	}
 
@@ -468,18 +474,18 @@ func (h *PhotoHandler) UploadPublicStrip(c *gin.Context) {
 	var session models.Session
 	if req.SessionID != "" {
 		if err := database.DB.Where("session_id = ?", req.SessionID).First(&session).Error; err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Session not found"})
+			utils.NotFound(c, "Session not found")
 			return
 		}
 
 		if session.UserID != nil {
 			user, _ := middleware.GetCurrentUser(c)
 			if user == nil || *session.UserID != user.ID {
-				c.JSON(http.StatusForbidden, gin.H{"error": "Access denied to session"})
+				utils.Forbidden(c, "Access denied to session")
 				return
 			}
 		} else if session.Token != req.SessionToken {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid session token"})
+			utils.Unauthorized(c, "Invalid session token")
 			return
 		}
 	}
@@ -496,13 +502,13 @@ func (h *PhotoHandler) UploadPublicStrip(c *gin.Context) {
 
 	imgBytes, err := base64.StdEncoding.DecodeString(raw)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid base64 image"})
+		utils.BadRequest(c, "invalid base64 image")
 		return
 	}
 
 	storagePath, err := h.storageService.UploadFromBytes(imgBytes, "strips", contentType)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "upload failed: " + err.Error()})
+		utils.InternalError(c, "upload failed", err)
 		return
 	}
 

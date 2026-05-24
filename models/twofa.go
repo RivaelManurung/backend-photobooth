@@ -12,44 +12,44 @@ import (
 
 // TwoFactorAuth represents 2FA settings for a user
 type TwoFactorAuth struct {
-	ID          uint           `gorm:"primarykey" json:"id"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
-	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
-	
-	UserID      uint           `gorm:"uniqueIndex;not null" json:"user_id"`
-	User        User           `gorm:"foreignKey:UserID" json:"user,omitempty"`
-	
+	ID        uint           `gorm:"primarykey" json:"id"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
+
+	UserID uint `gorm:"uniqueIndex;not null" json:"user_id"`
+	User   User `gorm:"foreignKey:UserID" json:"user,omitempty"`
+
 	// TOTP Settings
-	Secret      string         `gorm:"not null" json:"-"` // Never expose in JSON
-	IsEnabled   bool           `gorm:"default:false" json:"is_enabled"`
-	VerifiedAt  *time.Time     `json:"verified_at"`
-	
+	Secret     string     `gorm:"not null" json:"-"` // Never expose in JSON
+	IsEnabled  bool       `gorm:"default:false" json:"is_enabled"`
+	VerifiedAt *time.Time `json:"verified_at"`
+
 	// Backup Codes
-	BackupCodes string         `gorm:"type:jsonb" json:"-"` // Encrypted backup codes
-	
+	BackupCodes string `gorm:"type:jsonb" json:"-"` // Encrypted backup codes
+
 	// Recovery
-	RecoveryEmail string       `json:"recovery_email"`
-	
+	RecoveryEmail string `json:"recovery_email"`
+
 	// Metadata
-	LastUsedAt  *time.Time     `json:"last_used_at"`
-	FailedAttempts int         `gorm:"default:0" json:"-"`
-	LockedUntil *time.Time     `json:"-"`
+	LastUsedAt     *time.Time `json:"last_used_at"`
+	FailedAttempts int        `gorm:"default:0" json:"-"`
+	LockedUntil    *time.Time `json:"-"`
 }
 
 // TwoFactorLog represents 2FA verification attempts
 type TwoFactorLog struct {
-	ID          uint      `gorm:"primarykey" json:"id"`
-	CreatedAt   time.Time `json:"created_at"`
-	
-	UserID      uint      `gorm:"not null;index" json:"user_id"`
-	User        User      `gorm:"foreignKey:UserID" json:"user,omitempty"`
-	
-	Action      string    `json:"action"` // verify, enable, disable, recovery
-	Status      string    `json:"status"` // success, failed
-	IPAddress   string    `json:"ip_address"`
-	UserAgent   string    `json:"user_agent"`
-	ErrorMessage string   `json:"error_message,omitempty"`
+	ID        uint      `gorm:"primarykey" json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+
+	UserID uint `gorm:"not null;index" json:"user_id"`
+	User   User `gorm:"foreignKey:UserID" json:"user,omitempty"`
+
+	Action       string `json:"action"` // verify, enable, disable, recovery
+	Status       string `json:"status"` // success, failed
+	IPAddress    string `json:"ip_address"`
+	UserAgent    string `json:"user_agent"`
+	ErrorMessage string `json:"error_message,omitempty"`
 }
 
 // GenerateSecret generates a new TOTP secret
@@ -59,7 +59,7 @@ func (t *TwoFactorAuth) GenerateSecret() error {
 	if err != nil {
 		return err
 	}
-	
+
 	t.Secret = base32.StdEncoding.EncodeToString(secret)
 	return nil
 }
@@ -74,7 +74,7 @@ func (t *TwoFactorAuth) GenerateQRCode(issuer, accountName string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	
+
 	return key.URL(), nil
 }
 
@@ -86,18 +86,18 @@ func (t *TwoFactorAuth) VerifyCode(code string) bool {
 // GenerateBackupCodes generates backup codes
 func (t *TwoFactorAuth) GenerateBackupCodes(count int) ([]string, error) {
 	codes := make([]string, count)
-	
+
 	for i := 0; i < count; i++ {
 		code := make([]byte, 8)
 		_, err := rand.Read(code)
 		if err != nil {
 			return nil, err
 		}
-		
+
 		// Format as XXXX-XXXX
 		codes[i] = fmt.Sprintf("%X-%X", code[:4], code[4:])
 	}
-	
+
 	return codes, nil
 }
 
@@ -112,13 +112,13 @@ func (t *TwoFactorAuth) IsLocked() bool {
 // IncrementFailedAttempts increments failed attempts and locks if necessary
 func (t *TwoFactorAuth) IncrementFailedAttempts(db *gorm.DB) error {
 	t.FailedAttempts++
-	
+
 	// Lock after 5 failed attempts for 15 minutes
 	if t.FailedAttempts >= 5 {
 		lockUntil := time.Now().Add(15 * time.Minute)
 		t.LockedUntil = &lockUntil
 	}
-	
+
 	return db.Save(t).Error
 }
 

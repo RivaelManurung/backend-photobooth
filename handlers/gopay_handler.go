@@ -6,23 +6,26 @@ import (
 	"backendphotobooth/middleware"
 	"backendphotobooth/models"
 	"backendphotobooth/services"
+	"backendphotobooth/utils"
 	"net/http"
-	"time"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 )
 
 type GoPayHandler struct {
-	config      *config.Config
-	qrisService *services.GoPayQRISService
-	wsHub       *services.Hub
+	config         *config.Config
+	qrisService    *services.GoPayQRISService
+	paymentService *services.PaymentService
+	wsHub          *services.Hub
 }
 
-func NewGoPayHandler(cfg *config.Config, qrisService *services.GoPayQRISService, wsHub *services.Hub) *GoPayHandler {
+func NewGoPayHandler(cfg *config.Config, qrisService *services.GoPayQRISService, paymentService *services.PaymentService, wsHub *services.Hub) *GoPayHandler {
 	return &GoPayHandler{
-		config:      cfg,
-		qrisService: qrisService,
-		wsHub:       wsHub,
+		config:         cfg,
+		qrisService:    qrisService,
+		paymentService: paymentService,
+		wsHub:          wsHub,
 	}
 }
 
@@ -30,76 +33,26 @@ func NewGoPayHandler(cfg *config.Config, qrisService *services.GoPayQRISService,
 func (h *GoPayHandler) CreateQRISPayment(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
 	var req struct {
-		Plan          string `json:"plan" binding:"required"` // basic, premium
+		Plan          string `json:"plan" binding:"required"`           // basic, premium
 		BillingPeriod string `json:"billing_period" binding:"required"` // monthly, yearly
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
-	// Calculate pricing
-	pricing := calculateSubscriptionPrice(req.Plan, req.BillingPeriod)
-
-	// Create order
-	order := models.Order{
-		UserID:           user.ID,
-		OrderNumber:      models.GenerateOrderNumber(),
-		Type:             "subscription",
-		Status:           "pending",
-		Amount:           pricing["amount"],
-		Currency:         "IDR",
-		Tax:              pricing["tax"],
-		TotalAmount:      pricing["total"],
-		PaymentMethod:    "qris",
-		PaymentProvider:  "gopay",
-		SubscriptionPlan: req.Plan,
-		BillingPeriod:    req.BillingPeriod,
-	}
-
-	// Calculate subscription dates
-	startDate := time.Now()
-	var endDate time.Time
-	if req.BillingPeriod == "monthly" {
-		endDate = startDate.AddDate(0, 1, 0)
-	} else {
-		endDate = startDate.AddDate(1, 0, 0)
-	}
-	order.StartDate = &startDate
-	order.EndDate = &endDate
-
-	// Save order
-	if err := database.DB.Create(&order).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create order"})
-		return
-	}
-
-	// Create QRIS payment
-	qrisPayment, err := h.qrisService.CreateQRIS(&order, user)
+	// Create QRIS payment via service (Transaction-safe)
+	order, qrisPayment, err := h.paymentService.CreateSubscriptionOrder(user, req.Plan, req.BillingPeriod, c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
-		order.MarkAsFailed(database.DB, err.Error())
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create QRIS: " + err.Error()})
+		utils.InternalError(c, "Failed to process payment", err)
 		return
 	}
-
-	// Save QRIS payment
-	qrisPayment.IPAddress = c.ClientIP()
-	qrisPayment.UserAgent = c.Request.UserAgent()
-
-	if err := models.CreateQRISPayment(database.DB, qrisPayment); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save QRIS payment"})
-		return
-	}
-
-	// Update order with payment info
-	order.PaymentID = qrisPayment.GoPayTransactionID
-	database.DB.Save(&order)
 
 	c.JSON(http.StatusCreated, gin.H{
 		"order":        order,
@@ -112,7 +65,7 @@ func (h *GoPayHandler) CreateQRISPayment(c *gin.Context) {
 func (h *GoPayHandler) GetQRISPayment(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
@@ -121,22 +74,25 @@ func (h *GoPayHandler) GetQRISPayment(c *gin.Context) {
 	// Get order
 	var order models.Order
 	if err := database.DB.Where("id = ? AND user_id = ?", orderID, user.ID).First(&order).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Order not found"})
+		utils.NotFound(c, "Order not found")
 		return
 	}
 
 	// Get QRIS payment
-	var oid uint
-	c.ShouldBindUri(&oid)
-	qrisPayment, err := models.GetQRISPaymentByOrderID(database.DB, oid)
+	oid, err := strconv.ParseUint(orderID, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "QRIS payment not found"})
+		utils.BadRequest(c, "Invalid order ID")
+		return
+	}
+	qrisPayment, err := models.GetQRISPaymentByOrderID(database.DB, uint(oid))
+	if err != nil {
+		utils.NotFound(c, "QRIS payment not found")
 		return
 	}
 
 	// Check if expired
 	if qrisPayment.IsExpired() && qrisPayment.Status == "pending" {
-		qrisPayment.MarkAsExpired(database.DB)
+		_ = qrisPayment.MarkAsExpired(database.DB)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -149,7 +105,7 @@ func (h *GoPayHandler) GetQRISPayment(c *gin.Context) {
 func (h *GoPayHandler) CheckQRISStatus(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
@@ -158,30 +114,33 @@ func (h *GoPayHandler) CheckQRISStatus(c *gin.Context) {
 	// Get order
 	var order models.Order
 	if err := database.DB.Where("id = ? AND user_id = ?", orderID, user.ID).First(&order).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Order not found"})
+		utils.NotFound(c, "Order not found")
 		return
 	}
 
 	// Get QRIS payment
-	var oid uint
-	c.ShouldBindUri(&oid)
-	qrisPayment, err := models.GetQRISPaymentByOrderID(database.DB, oid)
+	oid, err := strconv.ParseUint(orderID, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "QRIS payment not found"})
+		utils.BadRequest(c, "Invalid order ID")
+		return
+	}
+	qrisPayment, err := models.GetQRISPaymentByOrderID(database.DB, uint(oid))
+	if err != nil {
+		utils.NotFound(c, "QRIS payment not found")
 		return
 	}
 
 	// Check status from GoPay
 	status, err := h.qrisService.CheckPaymentStatus(qrisPayment.GoPayTransactionID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to check status"})
+		utils.InternalError(c, "Failed to check status", err)
 		return
 	}
 
 	// Update status if changed
 	if status == "paid" && qrisPayment.Status != "paid" {
-		qrisPayment.MarkAsPaid(database.DB, qrisPayment.GoPayTransactionID)
-		order.MarkAsPaid(database.DB)
+		_ = qrisPayment.MarkAsPaid(database.DB, qrisPayment.GoPayTransactionID)
+		_ = order.MarkAsPaid(database.DB)
 
 		// Update user subscription
 		user.SubscriptionPlan = order.SubscriptionPlan
@@ -209,27 +168,27 @@ func (h *GoPayHandler) CheckQRISStatus(c *gin.Context) {
 func (h *GoPayHandler) GoPayCallback(c *gin.Context) {
 	var callback services.GoPayCallbackData
 	if err := c.ShouldBindJSON(&callback); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	// Verify signature
 	if !h.qrisService.VerifyCallback(&callback) {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid signature"})
+		utils.Unauthorized(c, "Invalid signature")
 		return
 	}
 
 	// Get QRIS payment
 	qrisPayment, err := models.GetQRISPaymentByGoPayID(database.DB, callback.TransactionID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Payment not found"})
+		utils.NotFound(c, "Payment not found")
 		return
 	}
 
 	// Get order
 	var order models.Order
 	if err := database.DB.First(&order, qrisPayment.OrderID).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Order not found"})
+		utils.NotFound(c, "Order not found")
 		return
 	}
 
@@ -237,8 +196,8 @@ func (h *GoPayHandler) GoPayCallback(c *gin.Context) {
 	switch callback.Status {
 	case "success":
 		// Mark as paid
-		qrisPayment.MarkAsPaid(database.DB, callback.TransactionID)
-		order.MarkAsPaid(database.DB)
+		_ = qrisPayment.MarkAsPaid(database.DB, callback.TransactionID)
+		_ = order.MarkAsPaid(database.DB)
 
 		// Update user subscription
 		var user models.User
@@ -258,11 +217,11 @@ func (h *GoPayHandler) GoPayCallback(c *gin.Context) {
 		}
 
 	case "failed":
-		order.MarkAsFailed(database.DB, "Payment failed")
+		_ = order.MarkAsFailed(database.DB, "Payment failed")
 
 	case "expired":
-		qrisPayment.MarkAsExpired(database.DB)
-		order.MarkAsFailed(database.DB, "Payment expired")
+		_ = qrisPayment.MarkAsExpired(database.DB)
+		_ = order.MarkAsFailed(database.DB, "Payment expired")
 	}
 
 	c.JSON(http.StatusOK, gin.H{"received": true})
@@ -272,7 +231,7 @@ func (h *GoPayHandler) GoPayCallback(c *gin.Context) {
 func (h *GoPayHandler) CancelQRISPayment(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
@@ -281,58 +240,37 @@ func (h *GoPayHandler) CancelQRISPayment(c *gin.Context) {
 	// Get order
 	var order models.Order
 	if err := database.DB.Where("id = ? AND user_id = ?", orderID, user.ID).First(&order).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Order not found"})
+		utils.NotFound(c, "Order not found")
 		return
 	}
 
-	if order.Status != "pending" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Cannot cancel this order"})
+	if order.Status != models.OrderStatusPending && order.Status != "pending" {
+		utils.BadRequest(c, "Cannot cancel this order")
 		return
 	}
 
 	// Get QRIS payment
-	var oid uint
-	c.ShouldBindUri(&oid)
-	qrisPayment, err := models.GetQRISPaymentByOrderID(database.DB, oid)
+	oid, err := strconv.ParseUint(orderID, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "QRIS payment not found"})
+		utils.BadRequest(c, "Invalid order ID")
+		return
+	}
+	qrisPayment, err := models.GetQRISPaymentByOrderID(database.DB, uint(oid))
+	if err != nil {
+		utils.NotFound(c, "QRIS payment not found")
 		return
 	}
 
 	// Cancel in GoPay
 	if err := h.qrisService.CancelQRIS(qrisPayment.GoPayTransactionID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to cancel payment"})
+		utils.InternalError(c, "Failed to cancel payment", err)
 		return
 	}
 
 	// Update status
-	qrisPayment.MarkAsCancelled(database.DB)
-	order.Status = "cancelled"
+	_ = qrisPayment.MarkAsCancelled(database.DB)
+	order.Status = models.OrderStatusCancelled
 	database.DB.Save(&order)
 
 	c.JSON(http.StatusOK, gin.H{"message": "Payment cancelled successfully"})
-}
-
-// Helper function
-func calculateSubscriptionPrice(plan, period string) map[string]float64 {
-	prices := map[string]map[string]float64{
-		"basic": {
-			"monthly": 49000,
-			"yearly":  490000,
-		},
-		"premium": {
-			"monthly": 99000,
-			"yearly":  990000,
-		},
-	}
-
-	amount := prices[plan][period]
-	tax := amount * 0.11 // 11% PPN
-	total := amount + tax
-
-	return map[string]float64{
-		"amount": amount,
-		"tax":    tax,
-		"total":  total,
-	}
 }

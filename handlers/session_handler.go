@@ -8,6 +8,7 @@ import (
 	"backendphotobooth/utils"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -27,22 +28,29 @@ func (h *SessionHandler) CreateSession(c *gin.Context) {
 	user, _ := middleware.GetCurrentUser(c)
 
 	var req struct {
-		EventName   string `json:"event_name"`
+		EventName   string `json:"event_name" binding:"required,min=1,max=255"`
 		EventType   string `json:"event_type"`
 		Location    string `json:"location"`
 		TemplateID  uint   `json:"template_id" binding:"required"`
-		LayoutCount int    `json:"layout_count" binding:"required"`
-		Duration    int    `json:"duration"` // Duration in hours
+		LayoutCount int    `json:"layout_count" binding:"required,min=1,max=12"`
+		Duration    int    `json:"duration" binding:"required,min=1,max=168"` // Duration in hours
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
+		return
+	}
+
+	// Validate template
+	var template models.Template
+	if err := database.DB.First(&template, req.TemplateID).Error; err != nil {
+		utils.NotFound(c, "Template not found")
 		return
 	}
 
 	// Set default duration if not provided
 	if req.Duration == 0 {
-		req.Duration = 24 // 24 hours default
+		req.Duration = 1 // 1 hour default
 	}
 
 	// Create session with random token
@@ -64,7 +72,7 @@ func (h *SessionHandler) CreateSession(c *gin.Context) {
 	}
 
 	if err := database.DB.Create(&session).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create session"})
+		utils.InternalError(c, "Failed to create session", err)
 		return
 	}
 
@@ -91,7 +99,7 @@ func (h *SessionHandler) GetSession(c *gin.Context) {
 		Preload("Template").
 		Preload("Photos").
 		First(&session).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Session not found"})
+		utils.NotFound(c, "Session not found")
 		return
 	}
 
@@ -99,18 +107,28 @@ func (h *SessionHandler) GetSession(c *gin.Context) {
 	user, _ := middleware.GetCurrentUser(c)
 	if session.UserID != nil {
 		if user == nil || *session.UserID != user.ID {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+			utils.Forbidden(c, "Access denied")
 			return
 		}
 	} else if session.Token != token {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid session token"})
+		utils.Unauthorized(c, "Invalid session token")
 		return
 	}
 
 	// Check if expired
-	if session.IsExpired() && session.Status != models.StatusExpired {
-		session.Status = models.StatusExpired
-		database.DB.Save(&session)
+	if session.IsExpired() {
+		if session.Status != models.StatusExpired {
+			session.Status = models.StatusExpired
+			database.DB.Save(&session)
+		}
+		c.AbortWithStatusJSON(http.StatusGone, gin.H{
+			"success": false,
+			"error": gin.H{
+				"code":    "SESSION_EXPIRED",
+				"message": "This session has expired",
+			},
+		})
+		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{"session": session})
@@ -120,22 +138,31 @@ func (h *SessionHandler) GetSession(c *gin.Context) {
 func (h *SessionHandler) GetUserSessions(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
 	var sessions []models.Session
-	if err := database.DB.Where("user_id = ?", user.ID).
-		Preload("Template").
-		Order("created_at DESC").
-		Find(&sessions).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch sessions"})
+	query := database.DB.Where("user_id = ?", user.ID).Preload("Template")
+
+	// Pagination
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
+	offset := (page - 1) * limit
+
+	var total int64
+	query.Model(&models.Session{}).Count(&total)
+
+	if err := query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&sessions).Error; err != nil {
+		utils.InternalError(c, "Failed to fetch sessions", err)
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"sessions": sessions,
-		"total":    len(sessions),
+		"total":    total,
+		"page":     page,
+		"limit":    limit,
 	})
 }
 
@@ -145,32 +172,32 @@ func (h *SessionHandler) UpdateSession(c *gin.Context) {
 
 	var session models.Session
 	if err := database.DB.Where("session_id = ?", sessionID).First(&session).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Session not found"})
+		utils.NotFound(c, "Session not found")
 		return
 	}
 
 	// Ownership check
 	user, _ := middleware.GetCurrentUser(c)
 	if session.UserID != nil && (user == nil || *session.UserID != user.ID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		utils.Forbidden(c, "Access denied")
 		return
 	}
 
 	var req struct {
-		EventName string `json:"event_name"`
+		EventName string `json:"event_name" binding:"required,min=1,max=255"`
 		Location  string `json:"location"`
 		Status    string `json:"status"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	// Handle State Transition
 	if req.Status != "" && req.Status != session.Status {
 		if !h.sessionService.CanTransition(session.Status, req.Status) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("invalid status transition from %s to %s", session.Status, req.Status)})
+			utils.BadRequest(c, fmt.Sprintf("invalid status transition from %s to %s", session.Status, req.Status))
 			return
 		}
 		session.Status = req.Status
@@ -198,12 +225,12 @@ func (h *SessionHandler) EndSession(c *gin.Context) {
 
 	var session models.Session
 	if err := database.DB.Where("session_id = ?", sessionID).First(&session).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Session not found"})
+		utils.NotFound(c, "Session not found")
 		return
 	}
 
 	if !h.sessionService.CanTransition(session.Status, models.StatusCompleted) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cannot complete session from current state"})
+		utils.BadRequest(c, "cannot complete session from current state")
 		return
 	}
 
@@ -223,7 +250,7 @@ func (h *SessionHandler) GetSessionPhotos(c *gin.Context) {
 
 	var session models.Session
 	if err := database.DB.Where("session_id = ?", sessionID).First(&session).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Session not found"})
+		utils.NotFound(c, "Session not found")
 		return
 	}
 
@@ -231,11 +258,11 @@ func (h *SessionHandler) GetSessionPhotos(c *gin.Context) {
 	user, _ := middleware.GetCurrentUser(c)
 	if session.UserID != nil {
 		if user == nil || *session.UserID != user.ID {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+			utils.Forbidden(c, "Access denied")
 			return
 		}
 	} else if session.Token != token {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
+		utils.Unauthorized(c, "Invalid token")
 		return
 	}
 
@@ -244,7 +271,7 @@ func (h *SessionHandler) GetSessionPhotos(c *gin.Context) {
 		Preload("Template").
 		Order("created_at DESC").
 		Find(&photos).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch photos"})
+		utils.InternalError(c, "Failed to fetch photos", err)
 		return
 	}
 
@@ -259,17 +286,17 @@ func (h *SessionHandler) ExtendSession(c *gin.Context) {
 	sessionID := c.Param("session_id")
 
 	var req struct {
-		Hours int `json:"hours" binding:"required"`
+		Hours int `json:"hours" binding:"required,min=1,max=168"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	var session models.Session
 	if err := database.DB.Where("session_id = ?", sessionID).First(&session).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Session not found"})
+		utils.NotFound(c, "Session not found")
 		return
 	}
 
@@ -293,14 +320,14 @@ func (h *SessionHandler) DeleteSession(c *gin.Context) {
 
 	var session models.Session
 	if err := database.DB.Where("session_id = ?", sessionID).First(&session).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Session not found"})
+		utils.NotFound(c, "Session not found")
 		return
 	}
 
 	// Check ownership
 	user, _ := middleware.GetCurrentUser(c)
 	if session.UserID != nil && (user == nil || *session.UserID != user.ID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		utils.Forbidden(c, "Access denied")
 		return
 	}
 

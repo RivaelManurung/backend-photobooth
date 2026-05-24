@@ -29,9 +29,9 @@ func (suite *AuthTestSuite) SetupSuite() {
 	// Setup test database
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	assert.NoError(suite.T(), err)
-	
+
 	database.DB = db
-	database.AutoMigrate()
+	assert.NoError(suite.T(), database.AutoMigrate())
 
 	// Setup config
 	suite.cfg = &config.Config{
@@ -41,16 +41,17 @@ func (suite *AuthTestSuite) SetupSuite() {
 	}
 
 	// Setup handler
-	suite.handler = handlers.NewAuthHandler(suite.cfg)
+	suite.handler = handlers.NewAuthHandler(suite.cfg, nil)
 
 	// Setup router
 	gin.SetMode(gin.TestMode)
 	suite.router = gin.New()
-	
+
 	auth := suite.router.Group("/auth")
 	{
 		auth.POST("/register", suite.handler.Register)
 		auth.POST("/login", suite.handler.Login)
+		auth.POST("/logout", suite.handler.Logout)
 	}
 }
 
@@ -81,7 +82,7 @@ func (suite *AuthTestSuite) TestRegisterSuccess() {
 	assert.Equal(suite.T(), http.StatusCreated, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	assert.NotEmpty(suite.T(), response["access_token"])
 	assert.NotEmpty(suite.T(), response["refresh_token"])
@@ -115,9 +116,10 @@ func (suite *AuthTestSuite) TestRegisterDuplicateEmail() {
 	assert.Equal(suite.T(), http.StatusConflict, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
-	assert.Contains(suite.T(), response["error"], "already registered")
+	errMap := response["error"].(map[string]interface{})
+	assert.Contains(suite.T(), errMap["message"], "already registered")
 }
 
 func (suite *AuthTestSuite) TestRegisterInvalidEmail() {
@@ -163,7 +165,7 @@ func (suite *AuthTestSuite) TestLoginSuccess() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	assert.NotEmpty(suite.T(), response["access_token"])
 	assert.NotEmpty(suite.T(), response["refresh_token"])
@@ -209,6 +211,20 @@ func (suite *AuthTestSuite) TestLoginWrongPassword() {
 	suite.router.ServeHTTP(w, req)
 
 	assert.Equal(suite.T(), http.StatusUnauthorized, w.Code)
+}
+
+func (suite *AuthTestSuite) TestLogoutSuccess() {
+	req, _ := http.NewRequest("POST", "/auth/logout", nil)
+
+	w := httptest.NewRecorder()
+	suite.router.ServeHTTP(w, req)
+
+	assert.Equal(suite.T(), http.StatusOK, w.Code)
+
+	var response map[string]interface{}
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
+
+	assert.Equal(suite.T(), "Logged out successfully", response["message"])
 }
 
 func TestAuthTestSuite(t *testing.T) {

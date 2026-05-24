@@ -4,9 +4,10 @@ import (
 	"net/http"
 	"runtime/debug"
 
+	"backendphotobooth/utils"
+
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
-	"backendphotobooth/utils"
 )
 
 // ErrorResponse represents a standardized error format
@@ -45,7 +46,7 @@ func ErrorHandlerMiddleware() gin.HandlerFunc {
 		// Check if there are any errors in the context
 		if len(c.Errors) > 0 {
 			err := c.Errors.Last()
-			
+
 			// If status is still 200, it means it wasn't set, default to 400
 			status := c.Writer.Status()
 			if status == http.StatusOK {

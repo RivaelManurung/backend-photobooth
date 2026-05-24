@@ -24,7 +24,7 @@ func (w bodyLogWriter) Write(b []byte) (int, error) {
 func AuditMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
-		
+
 		// Capture request body
 		var requestBody []byte
 		if c.Request.Body != nil {
@@ -42,7 +42,7 @@ func AuditMiddleware() gin.HandlerFunc {
 		method := c.Request.Method
 		if method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete {
 			user, _ := GetCurrentUser(c)
-			
+
 			log := &models.AuditLog{
 				Action:     method,
 				Resource:   c.FullPath(),
@@ -70,7 +70,7 @@ func AuditMiddleware() gin.HandlerFunc {
 			}
 
 			// Background save to avoid blocking response
-			go models.CreateAuditLog(database.DB, log)
+			go func() { _ = models.CreateAuditLog(database.DB, log) }()
 		}
 	}
 }

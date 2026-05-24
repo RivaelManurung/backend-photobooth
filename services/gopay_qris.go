@@ -40,27 +40,27 @@ type GoPayQRISRequest struct {
 
 // GoPayQRISResponse represents response from GoPay
 type GoPayQRISResponse struct {
-	Success         bool   `json:"success"`
-	TransactionID   string `json:"transaction_id"`
-	QRISString      string `json:"qris_string"`
-	QRISImageURL    string `json:"qris_image_url"`
-	Amount          float64 `json:"amount"`
-	ExpiresAt       string `json:"expires_at"`
-	Status          string `json:"status"`
-	Message         string `json:"message"`
-	ErrorCode       string `json:"error_code"`
+	Success       bool    `json:"success"`
+	TransactionID string  `json:"transaction_id"`
+	QRISString    string  `json:"qris_string"`
+	QRISImageURL  string  `json:"qris_image_url"`
+	Amount        float64 `json:"amount"`
+	ExpiresAt     string  `json:"expires_at"`
+	Status        string  `json:"status"`
+	Message       string  `json:"message"`
+	ErrorCode     string  `json:"error_code"`
 }
 
 // GoPayCallbackData represents callback from GoPay
 type GoPayCallbackData struct {
-	TransactionID   string  `json:"transaction_id"`
-	OrderNumber     string  `json:"order_number"`
-	Amount          float64 `json:"amount"`
-	Status          string  `json:"status"` // success, failed, expired
-	PaymentMethod   string  `json:"payment_method"`
-	PaidAt          string  `json:"paid_at"`
-	CustomerName    string  `json:"customer_name"`
-	Signature       string  `json:"signature"`
+	TransactionID string  `json:"transaction_id"`
+	OrderNumber   string  `json:"order_number"`
+	Amount        float64 `json:"amount"`
+	Status        string  `json:"status"` // success, failed, expired
+	PaymentMethod string  `json:"payment_method"`
+	PaidAt        string  `json:"paid_at"`
+	CustomerName  string  `json:"customer_name"`
+	Signature     string  `json:"signature"`
 }
 
 func NewGoPayQRISService(cfg *config.Config) *GoPayQRISService {

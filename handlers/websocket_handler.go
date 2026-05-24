@@ -3,6 +3,7 @@ package handlers
 import (
 	"backendphotobooth/middleware"
 	"backendphotobooth/services"
+	"backendphotobooth/utils"
 	"log"
 	"net/http"
 	"strconv"
@@ -59,7 +60,7 @@ func (h *WebSocketHandler) HandleWebSocket(c *gin.Context) {
 	h.hub.Register <- client
 
 	// Send welcome message
-	client.SendMessage("connected", map[string]interface{}{
+	_ = client.SendMessage("connected", map[string]interface{}{
 		"client_id": client.ID,
 		"user_id":   userID,
 		"message":   "Connected to Photo Booth WebSocket",
@@ -81,12 +82,12 @@ func (h *WebSocketHandler) GetConnectedClients(c *gin.Context) {
 // BroadcastMessage broadcasts message to all clients (admin only)
 func (h *WebSocketHandler) BroadcastMessage(c *gin.Context) {
 	var req struct {
-		Event string                 `json:"event" binding:"required"`
+		Event string                 `json:"event" binding:"required,min=1,max=255"`
 		Data  map[string]interface{} `json:"data" binding:"required"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
@@ -103,18 +104,18 @@ func (h *WebSocketHandler) SendMessageToUser(c *gin.Context) {
 	userID := c.Param("user_id")
 
 	var req struct {
-		Event string                 `json:"event" binding:"required"`
+		Event string                 `json:"event" binding:"required,min=1,max=255"`
 		Data  map[string]interface{} `json:"data" binding:"required"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	parsedID, err := strconv.ParseUint(userID, 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
+		utils.BadRequest(c, "Invalid user ID")
 		return
 	}
 	uid := uint(parsedID)

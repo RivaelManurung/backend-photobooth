@@ -9,38 +9,38 @@ import (
 
 // AuditLog represents an audit log entry
 type AuditLog struct {
-	ID          uint           `gorm:"primarykey" json:"id"`
-	CreatedAt   time.Time      `json:"created_at"`
-	
+	ID        uint      `gorm:"primarykey" json:"id"`
+	CreatedAt time.Time `gorm:"index:idx_audit_user_action_created" json:"created_at"`
+
 	// Actor (who performed the action)
-	UserID      *uint          `gorm:"index" json:"user_id"`
-	User        *User          `gorm:"foreignKey:UserID" json:"user,omitempty"`
-	ActorEmail  string         `json:"actor_email"`
-	ActorName   string         `json:"actor_name"`
-	ActorRole   string         `json:"actor_role"`
-	
+	UserID     *uint  `gorm:"index;index:idx_audit_user_action_created" json:"user_id"`
+	User       *User  `gorm:"foreignKey:UserID" json:"user,omitempty"`
+	ActorEmail string `json:"actor_email"`
+	ActorName  string `json:"actor_name"`
+	ActorRole  string `json:"actor_role"`
+
 	// Action details
-	Action      string         `gorm:"not null;index" json:"action"` // create, update, delete, login, etc
-	Resource    string         `gorm:"not null;index" json:"resource"` // user, template, photo, order, etc
-	ResourceID  string         `gorm:"index" json:"resource_id"`
-	
+	Action     string `gorm:"not null;index;index:idx_audit_user_action_created" json:"action"` // create, update, delete, login, etc
+	Resource   string `gorm:"not null;index" json:"resource"`                                   // user, template, photo, order, etc
+	ResourceID string `gorm:"index" json:"resource_id"`
+
 	// Request details
-	Method      string         `json:"method"` // GET, POST, PUT, DELETE
-	Path        string         `json:"path"`
-	IPAddress   string         `gorm:"index" json:"ip_address"`
-	UserAgent   string         `json:"user_agent"`
-	
+	Method    string `json:"method"` // GET, POST, PUT, DELETE
+	Path      string `json:"path"`
+	IPAddress string `gorm:"index" json:"ip_address"`
+	UserAgent string `json:"user_agent"`
+
 	// Changes
-	OldValues   string         `gorm:"type:jsonb" json:"old_values,omitempty"`
-	NewValues   string         `gorm:"type:jsonb" json:"new_values,omitempty"`
-	
+	OldValues string `gorm:"type:jsonb" json:"old_values,omitempty"`
+	NewValues string `gorm:"type:jsonb" json:"new_values,omitempty"`
+
 	// Status
-	Status      string         `json:"status"` // success, failed
-	ErrorMessage string        `json:"error_message,omitempty"`
-	
+	Status       string `json:"status"` // success, failed
+	ErrorMessage string `json:"error_message,omitempty"`
+
 	// Additional metadata
-	Metadata    string         `gorm:"type:jsonb" json:"metadata,omitempty"`
-	Duration    int64          `json:"duration"` // Request duration in milliseconds
+	Metadata string `gorm:"type:jsonb" json:"metadata,omitempty"`
+	Duration int64  `json:"duration"` // Request duration in milliseconds
 }
 
 // CreateAuditLog creates a new audit log entry
@@ -52,9 +52,9 @@ func CreateAuditLog(db *gorm.DB, log *AuditLog) error {
 func GetAuditLogs(db *gorm.DB, filters map[string]interface{}, limit, offset int) ([]AuditLog, int64, error) {
 	var logs []AuditLog
 	var total int64
-	
+
 	query := db.Model(&AuditLog{}).Preload("User")
-	
+
 	// Apply filters
 	if userID, ok := filters["user_id"]; ok {
 		query = query.Where("user_id = ?", userID)
@@ -74,13 +74,13 @@ func GetAuditLogs(db *gorm.DB, filters map[string]interface{}, limit, offset int
 	if dateTo, ok := filters["date_to"]; ok {
 		query = query.Where("created_at <= ?", dateTo)
 	}
-	
+
 	// Count total
 	query.Count(&total)
-	
+
 	// Get logs
 	err := query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&logs).Error
-	
+
 	return logs, total, err
 }
 

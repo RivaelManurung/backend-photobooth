@@ -31,9 +31,9 @@ func (suite *IntegrationTestSuite) SetupSuite() {
 	// Setup test database
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	assert.NoError(suite.T(), err)
-	
+
 	database.DB = db
-	database.AutoMigrate()
+	assert.NoError(suite.T(), database.AutoMigrate())
 
 	// Setup config
 	suite.cfg = &config.Config{
@@ -47,9 +47,9 @@ func (suite *IntegrationTestSuite) SetupSuite() {
 	// Setup router with all handlers
 	gin.SetMode(gin.TestMode)
 	suite.router = gin.New()
-	
-	authHandler := handlers.NewAuthHandler(suite.cfg)
-	
+
+	authHandler := handlers.NewAuthHandler(suite.cfg, nil)
+
 	v1 := suite.router.Group("/api/v1")
 	{
 		auth := v1.Group("/auth")
@@ -57,9 +57,9 @@ func (suite *IntegrationTestSuite) SetupSuite() {
 			auth.POST("/register", authHandler.Register)
 			auth.POST("/login", authHandler.Login)
 		}
-		
+
 		protected := v1.Group("")
-		protected.Use(middleware.AuthMiddleware(suite.cfg))
+		protected.Use(middleware.AuthMiddleware(suite.cfg, nil))
 		{
 			profile := protected.Group("/profile")
 			{
@@ -93,7 +93,7 @@ func (suite *IntegrationTestSuite) TestCompleteUserFlow() {
 	assert.Equal(suite.T(), http.StatusCreated, w.Code)
 
 	var registerResponse map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &registerResponse)
+	_ = json.Unmarshal(w.Body.Bytes(), &registerResponse)
 
 	// Debug: print response if registration failed
 	if w.Code != http.StatusCreated {
@@ -127,7 +127,7 @@ func (suite *IntegrationTestSuite) TestCompleteUserFlow() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var profileResponse map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &profileResponse)
+	_ = json.Unmarshal(w.Body.Bytes(), &profileResponse)
 
 	profileUser := profileResponse["user"].(map[string]interface{})
 	assert.Equal(suite.T(), "Integration Test User", profileUser["name"])
@@ -155,7 +155,7 @@ func (suite *IntegrationTestSuite) TestCompleteUserFlow() {
 	w = httptest.NewRecorder()
 	suite.router.ServeHTTP(w, req)
 
-	json.Unmarshal(w.Body.Bytes(), &profileResponse)
+	_ = json.Unmarshal(w.Body.Bytes(), &profileResponse)
 	updatedUser := profileResponse["user"].(map[string]interface{})
 	assert.Equal(suite.T(), "Updated Integration User", updatedUser["name"])
 	assert.Equal(suite.T(), "+6281234567890", updatedUser["phone"])

@@ -17,6 +17,7 @@ const (
 	JobGenerateStrip     = "photo.generate_strip"
 	JobCleanupFailed     = "photo.cleanup_failed"
 	JobNotificationReady = "notification.photo_ready"
+	JobAIAnalysis        = "ai.analysis"
 	defaultQueueName     = "photobooth:jobs"
 )
 
@@ -29,6 +30,10 @@ type QueueJob struct {
 }
 
 type PhotoProcessPayload struct {
+	PhotoID uint `json:"photo_id"`
+}
+
+type AIAnalysisPayload struct {
 	PhotoID uint `json:"photo_id"`
 }
 
@@ -66,6 +71,10 @@ func (q *QueueService) Enqueue(ctx context.Context, jobType string, payload inte
 
 func (q *QueueService) EnqueuePhotoProcess(ctx context.Context, photoID uint) error {
 	return q.Enqueue(ctx, JobPhotoProcess, PhotoProcessPayload{PhotoID: photoID})
+}
+
+func (q *QueueService) EnqueueAIAnalysis(ctx context.Context, photoID uint) error {
+	return q.Enqueue(ctx, JobAIAnalysis, AIAnalysisPayload{PhotoID: photoID})
 }
 
 func (q *QueueService) Dequeue(ctx context.Context, timeout time.Duration) (*QueueJob, error) {

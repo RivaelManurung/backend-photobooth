@@ -42,6 +42,9 @@ RUN mkdir -p uploads && chown -R photobooth:photobooth /app
 
 USER photobooth
 
+# Set Gin to release mode
+ENV GIN_MODE=release
+
 # Expose port
 EXPOSE 8082
 

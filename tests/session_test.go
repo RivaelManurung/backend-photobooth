@@ -6,8 +6,10 @@ import (
 	"backendphotobooth/handlers"
 	"backendphotobooth/middleware"
 	"backendphotobooth/models"
+	"backendphotobooth/services"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -28,7 +30,6 @@ type SessionTestSuite struct {
 	accessToken string
 	userID      uint
 	templateID  uint
-	sessionID   uint
 }
 
 func (suite *SessionTestSuite) SetupSuite() {
@@ -37,7 +38,7 @@ func (suite *SessionTestSuite) SetupSuite() {
 	assert.NoError(suite.T(), err)
 
 	database.DB = db
-	database.AutoMigrate()
+	assert.NoError(suite.T(), database.AutoMigrate())
 
 	// Setup config
 	suite.cfg = &config.Config{
@@ -79,23 +80,24 @@ func (suite *SessionTestSuite) SetupSuite() {
 	suite.templateID = template.ID
 
 	// Setup handler
-	suite.handler = handlers.NewSessionHandler()
+	sessionService := &services.SessionService{}
+	suite.handler = handlers.NewSessionHandler(sessionService)
 
 	// Setup router
 	gin.SetMode(gin.TestMode)
 	suite.router = gin.New()
 
 	v1 := suite.router.Group("/api/v1")
-	v1.Use(middleware.AuthMiddleware(suite.cfg))
+	v1.Use(middleware.AuthMiddleware(suite.cfg, nil))
 	{
 		sessions := v1.Group("/sessions")
 		{
 			sessions.POST("", suite.handler.CreateSession)
 			sessions.GET("", suite.handler.GetUserSessions)
-			sessions.GET("/:id", suite.handler.GetSession)
-			sessions.PUT("/:id", suite.handler.UpdateSession)
-			sessions.DELETE("/:id", suite.handler.DeleteSession)
-			sessions.POST("/:id/complete", suite.handler.EndSession)
+			sessions.GET("/:session_id", suite.handler.GetSession)
+			sessions.PUT("/:session_id", suite.handler.UpdateSession)
+			sessions.DELETE("/:session_id", suite.handler.DeleteSession)
+			sessions.POST("/:session_id/complete", suite.handler.EndSession)
 		}
 	}
 }
@@ -112,7 +114,10 @@ func (suite *SessionTestSuite) SetupTest() {
 
 func (suite *SessionTestSuite) TestCreateSession() {
 	payload := map[string]interface{}{
-		"template_id": suite.templateID,
+		"template_id":  suite.templateID,
+		"event_name":   "Test Event",
+		"layout_count": 2,
+		"duration":     2,
 	}
 
 	body, _ := json.Marshal(payload)
@@ -126,16 +131,19 @@ func (suite *SessionTestSuite) TestCreateSession() {
 	assert.Equal(suite.T(), http.StatusCreated, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	session := response["session"].(map[string]interface{})
 	assert.NotNil(suite.T(), session["id"])
-	assert.Equal(suite.T(), "active", session["status"])
+	assert.Equal(suite.T(), "CAPTURING", session["status"])
 }
 
 func (suite *SessionTestSuite) TestCreateSessionInvalidTemplate() {
 	payload := map[string]interface{}{
-		"template_id": 999, // Non-existent template
+		"template_id":  999, // Non-existent template
+		"event_name":   "Test Event",
+		"layout_count": 2,
+		"duration":     2,
 	}
 
 	body, _ := json.Marshal(payload)
@@ -153,9 +161,12 @@ func (suite *SessionTestSuite) TestGetSessions() {
 	// Create test sessions
 	for i := 0; i < 3; i++ {
 		session := models.Session{
+			SessionID:  fmt.Sprintf("test-sess-%d-%d", time.Now().UnixNano(), i),
+			Token:      fmt.Sprintf("test-token-%d-%d", time.Now().UnixNano(), i),
 			UserID:     &suite.userID,
 			TemplateID: suite.templateID,
-			Status:     "active",
+			Status:     models.StatusCapturing,
+			ExpiresAt:  time.Now().Add(1 * time.Hour),
 		}
 		database.DB.Create(&session)
 	}
@@ -169,7 +180,7 @@ func (suite *SessionTestSuite) TestGetSessions() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	sessions := response["sessions"].([]interface{})
 	assert.GreaterOrEqual(suite.T(), len(sessions), 3)
@@ -179,9 +190,12 @@ func (suite *SessionTestSuite) TestGetSessionsPagination() {
 	// Create multiple sessions
 	for i := 0; i < 15; i++ {
 		session := models.Session{
+			SessionID:  fmt.Sprintf("test-sess-pag-%d-%d", time.Now().UnixNano(), i),
+			Token:      fmt.Sprintf("test-token-pag-%d-%d", time.Now().UnixNano(), i),
 			UserID:     &suite.userID,
 			TemplateID: suite.templateID,
-			Status:     "active",
+			Status:     models.StatusCapturing,
+			ExpiresAt:  time.Now().Add(1 * time.Hour),
 		}
 		database.DB.Create(&session)
 	}
@@ -195,7 +209,7 @@ func (suite *SessionTestSuite) TestGetSessionsPagination() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	sessions := response["sessions"].([]interface{})
 	assert.Equal(suite.T(), 10, len(sessions))
@@ -204,14 +218,18 @@ func (suite *SessionTestSuite) TestGetSessionsPagination() {
 
 func (suite *SessionTestSuite) TestGetSingleSession() {
 	// Create test session
+	sessionID := fmt.Sprintf("test-sess-single-%d", time.Now().UnixNano())
 	session := models.Session{
+		SessionID:  sessionID,
+		Token:      fmt.Sprintf("test-token-single-%d", time.Now().UnixNano()),
 		UserID:     &suite.userID,
 		TemplateID: suite.templateID,
-		Status:     "active",
+		Status:     models.StatusCapturing,
+		ExpiresAt:  time.Now().Add(1 * time.Hour),
 	}
 	database.DB.Create(&session)
 
-	req, _ := http.NewRequest("GET", "/api/v1/sessions/1", nil)
+	req, _ := http.NewRequest("GET", "/api/v1/sessions/"+session.SessionID, nil)
 	req.Header.Set("Authorization", "Bearer "+suite.accessToken)
 
 	w := httptest.NewRecorder()
@@ -220,10 +238,10 @@ func (suite *SessionTestSuite) TestGetSingleSession() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	sessionData := response["session"].(map[string]interface{})
-	assert.Equal(suite.T(), "active", sessionData["status"])
+	assert.Equal(suite.T(), models.StatusCapturing, sessionData["status"])
 }
 
 func (suite *SessionTestSuite) TestGetSessionNotFound() {
@@ -239,18 +257,22 @@ func (suite *SessionTestSuite) TestGetSessionNotFound() {
 func (suite *SessionTestSuite) TestUpdateSession() {
 	// Create test session
 	session := models.Session{
+		SessionID:  fmt.Sprintf("test-sess-update-%d", time.Now().UnixNano()),
+		Token:      fmt.Sprintf("test-token-update-%d", time.Now().UnixNano()),
 		UserID:     &suite.userID,
 		TemplateID: suite.templateID,
-		Status:     "active",
+		Status:     models.StatusCapturing,
+		ExpiresAt:  time.Now().Add(1 * time.Hour),
 	}
 	database.DB.Create(&session)
 
 	payload := map[string]interface{}{
-		"status": "paused",
+		"status":     models.StatusProcessing,
+		"event_name": "Updated Event",
 	}
 
 	body, _ := json.Marshal(payload)
-	req, _ := http.NewRequest("PUT", "/api/v1/sessions/1", bytes.NewBuffer(body))
+	req, _ := http.NewRequest("PUT", "/api/v1/sessions/"+session.SessionID, bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+suite.accessToken)
 
@@ -261,20 +283,23 @@ func (suite *SessionTestSuite) TestUpdateSession() {
 
 	// Verify update
 	var updatedSession models.Session
-	database.DB.First(&updatedSession, 1)
-	assert.Equal(suite.T(), "paused", updatedSession.Status)
+	database.DB.First(&updatedSession, session.ID)
+	assert.Equal(suite.T(), models.StatusProcessing, updatedSession.Status)
 }
 
 func (suite *SessionTestSuite) TestCompleteSession() {
 	// Create test session
 	session := models.Session{
+		SessionID:  fmt.Sprintf("test-sess-complete-%d", time.Now().UnixNano()),
+		Token:      fmt.Sprintf("test-token-complete-%d", time.Now().UnixNano()),
 		UserID:     &suite.userID,
 		TemplateID: suite.templateID,
-		Status:     "active",
+		Status:     models.StatusPaid,
+		ExpiresAt:  time.Now().Add(1 * time.Hour),
 	}
 	database.DB.Create(&session)
 
-	req, _ := http.NewRequest("POST", "/api/v1/sessions/1/complete", nil)
+	req, _ := http.NewRequest("POST", "/api/v1/sessions/"+session.SessionID+"/complete", nil)
 	req.Header.Set("Authorization", "Bearer "+suite.accessToken)
 
 	w := httptest.NewRecorder()
@@ -284,20 +309,23 @@ func (suite *SessionTestSuite) TestCompleteSession() {
 
 	// Verify session is completed
 	var completedSession models.Session
-	database.DB.First(&completedSession, 1)
-	assert.Equal(suite.T(), "completed", completedSession.Status)
+	database.DB.First(&completedSession, session.ID)
+	assert.Equal(suite.T(), models.StatusCompleted, completedSession.Status)
 }
 
 func (suite *SessionTestSuite) TestDeleteSession() {
 	// Create test session
 	session := models.Session{
+		SessionID:  fmt.Sprintf("test-sess-delete-%d", time.Now().UnixNano()),
+		Token:      fmt.Sprintf("test-token-delete-%d", time.Now().UnixNano()),
 		UserID:     &suite.userID,
 		TemplateID: suite.templateID,
-		Status:     "active",
+		Status:     models.StatusCapturing,
+		ExpiresAt:  time.Now().Add(1 * time.Hour),
 	}
 	database.DB.Create(&session)
 
-	req, _ := http.NewRequest("DELETE", "/api/v1/sessions/1", nil)
+	req, _ := http.NewRequest("DELETE", "/api/v1/sessions/"+session.SessionID, nil)
 	req.Header.Set("Authorization", "Bearer "+suite.accessToken)
 
 	w := httptest.NewRecorder()
@@ -307,7 +335,7 @@ func (suite *SessionTestSuite) TestDeleteSession() {
 
 	// Verify session is soft deleted
 	var deletedSession models.Session
-	err := database.DB.First(&deletedSession, 1).Error
+	err := database.DB.First(&deletedSession, session.ID).Error
 	assert.Error(suite.T(), err)
 }
 
@@ -322,13 +350,16 @@ func (suite *SessionTestSuite) TestDeleteSessionUnauthorized() {
 	database.DB.Create(&otherUser)
 
 	session := models.Session{
+		SessionID:  fmt.Sprintf("test-sess-unauth-%d", time.Now().UnixNano()),
+		Token:      fmt.Sprintf("test-token-unauth-%d", time.Now().UnixNano()),
 		UserID:     &otherUser.ID,
 		TemplateID: suite.templateID,
-		Status:     "active",
+		Status:     models.StatusCapturing,
+		ExpiresAt:  time.Now().Add(1 * time.Hour),
 	}
 	database.DB.Create(&session)
 
-	req, _ := http.NewRequest("DELETE", "/api/v1/sessions/1", nil)
+	req, _ := http.NewRequest("DELETE", "/api/v1/sessions/"+session.SessionID, nil)
 	req.Header.Set("Authorization", "Bearer "+suite.accessToken)
 
 	w := httptest.NewRecorder()

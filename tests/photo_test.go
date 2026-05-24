@@ -8,6 +8,7 @@ import (
 	"backendphotobooth/models"
 	"backendphotobooth/services"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -37,7 +38,7 @@ func (suite *PhotoTestSuite) SetupSuite() {
 	assert.NoError(suite.T(), err)
 
 	database.DB = db
-	database.AutoMigrate()
+	assert.NoError(suite.T(), database.AutoMigrate())
 
 	// Setup config
 	suite.cfg = &config.Config{
@@ -83,7 +84,7 @@ func (suite *PhotoTestSuite) SetupSuite() {
 		UserID:     &user.ID,
 		SessionID:  "test-session-001",
 		TemplateID: template.ID,
-		Status:     "active",
+		Status:     models.StatusCapturing,
 	}
 	database.DB.Create(&session)
 	suite.sessionID = session.SessionID
@@ -91,14 +92,16 @@ func (suite *PhotoTestSuite) SetupSuite() {
 	// Setup handler
 	storageService := &services.StorageService{}
 	imageProcessor := &services.ImageProcessor{}
-	suite.handler = handlers.NewPhotoHandler(storageService, imageProcessor)
+	queueService := &services.QueueService{}
+	sessionService := &services.SessionService{}
+	suite.handler = handlers.NewPhotoHandler(storageService, imageProcessor, queueService, sessionService)
 
 	// Setup router
 	gin.SetMode(gin.TestMode)
 	suite.router = gin.New()
 
 	v1 := suite.router.Group("/api/v1")
-	v1.Use(middleware.AuthMiddleware(suite.cfg))
+	v1.Use(middleware.AuthMiddleware(suite.cfg, nil))
 	{
 		photos := v1.Group("/photos")
 		{
@@ -129,7 +132,7 @@ func (suite *PhotoTestSuite) TestGetPhotosEmpty() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	photos := response["photos"].([]interface{})
 	assert.Equal(suite.T(), 0, len(photos))
@@ -138,10 +141,10 @@ func (suite *PhotoTestSuite) TestGetPhotosEmpty() {
 func (suite *PhotoTestSuite) TestGetPhotosWithData() {
 	// Create test photo
 	photo := models.Photo{
-		UserID:     &suite.userID,
-		SessionID:  suite.sessionID,
-		TemplateID: suite.templateID,
-		Status:     "completed",
+		UserID:      &suite.userID,
+		SessionID:   suite.sessionID,
+		TemplateID:  suite.templateID,
+		Status:      "completed",
 		StoragePath: "/test/photo.jpg",
 	}
 	database.DB.Create(&photo)
@@ -155,7 +158,7 @@ func (suite *PhotoTestSuite) TestGetPhotosWithData() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	photos := response["photos"].([]interface{})
 	assert.GreaterOrEqual(suite.T(), len(photos), 1)
@@ -165,11 +168,11 @@ func (suite *PhotoTestSuite) TestGetPhotosPagination() {
 	// Create multiple photos
 	for i := 0; i < 15; i++ {
 		photo := models.Photo{
-			UserID:     &suite.userID,
-			SessionID:  suite.sessionID,
-			TemplateID: suite.templateID,
-			Status:     "completed",
-			StoragePath:   "/test/photo.jpg",
+			UserID:      &suite.userID,
+			SessionID:   suite.sessionID,
+			TemplateID:  suite.templateID,
+			Status:      "completed",
+			StoragePath: "/test/photo.jpg",
 		}
 		database.DB.Create(&photo)
 	}
@@ -183,7 +186,7 @@ func (suite *PhotoTestSuite) TestGetPhotosPagination() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	photos := response["photos"].([]interface{})
 	assert.Equal(suite.T(), 10, len(photos))
@@ -193,15 +196,15 @@ func (suite *PhotoTestSuite) TestGetPhotosPagination() {
 func (suite *PhotoTestSuite) TestGetSinglePhoto() {
 	// Create test photo
 	photo := models.Photo{
-		UserID:     &suite.userID,
-		SessionID:  suite.sessionID,
-		TemplateID: suite.templateID,
-		Status:     "completed",
+		UserID:      &suite.userID,
+		SessionID:   suite.sessionID,
+		TemplateID:  suite.templateID,
+		Status:      "completed",
 		StoragePath: "/test/photo.jpg",
 	}
 	database.DB.Create(&photo)
 
-	req, _ := http.NewRequest("GET", "/api/v1/photos/1", nil)
+	req, _ := http.NewRequest("GET", fmt.Sprintf("/api/v1/photos/%d", photo.ID), nil)
 	req.Header.Set("Authorization", "Bearer "+suite.accessToken)
 
 	w := httptest.NewRecorder()
@@ -223,15 +226,15 @@ func (suite *PhotoTestSuite) TestGetPhotoNotFound() {
 func (suite *PhotoTestSuite) TestDeletePhoto() {
 	// Create test photo
 	photo := models.Photo{
-		UserID:     &suite.userID,
-		SessionID:  suite.sessionID,
-		TemplateID: suite.templateID,
-		Status:     "completed",
+		UserID:      &suite.userID,
+		SessionID:   suite.sessionID,
+		TemplateID:  suite.templateID,
+		Status:      "completed",
 		StoragePath: "/test/photo.jpg",
 	}
 	database.DB.Create(&photo)
 
-	req, _ := http.NewRequest("DELETE", "/api/v1/photos/1", nil)
+	req, _ := http.NewRequest("DELETE", fmt.Sprintf("/api/v1/photos/%d", photo.ID), nil)
 	req.Header.Set("Authorization", "Bearer "+suite.accessToken)
 
 	w := httptest.NewRecorder()
@@ -256,15 +259,15 @@ func (suite *PhotoTestSuite) TestDeletePhotoUnauthorized() {
 	database.DB.Create(&otherUser)
 
 	photo := models.Photo{
-		UserID:     &otherUser.ID,
-		SessionID:  suite.sessionID,
-		TemplateID: suite.templateID,
-		Status:     "completed",
+		UserID:      &otherUser.ID,
+		SessionID:   suite.sessionID,
+		TemplateID:  suite.templateID,
+		Status:      "completed",
 		StoragePath: "/test/photo.jpg",
 	}
 	database.DB.Create(&photo)
 
-	req, _ := http.NewRequest("DELETE", "/api/v1/photos/1", nil)
+	req, _ := http.NewRequest("DELETE", fmt.Sprintf("/api/v1/photos/%d", photo.ID), nil)
 	req.Header.Set("Authorization", "Bearer "+suite.accessToken)
 
 	w := httptest.NewRecorder()

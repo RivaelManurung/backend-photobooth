@@ -76,6 +76,7 @@ func AutoMigrate() error {
 		&models.AuditLog{},
 		&models.TwoFactorAuth{},
 		&models.TwoFactorLog{},
+		&models.IdempotencyKey{},
 	)
 }
 

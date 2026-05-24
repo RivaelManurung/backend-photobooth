@@ -54,7 +54,7 @@ type Photo struct {
 
 	// Event/Session
 	EventName string `json:"event_name"`
-	SessionID string `gorm:"index" json:"session_id"`
+	SessionID string `gorm:"index;index:idx_photos_session_status" json:"session_id"`
 
 	// Storage
 	StorageProvider string `json:"storage_provider"` // local, supabase

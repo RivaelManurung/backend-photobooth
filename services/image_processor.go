@@ -98,15 +98,15 @@ func (ip *ImageProcessor) applySepia(img image.Image) image.Image {
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
 		for x := bounds.Min.X; x < bounds.Max.X; x++ {
 			r, g, b, a := img.At(x, y).RGBA()
-			
+
 			// Convert to 8-bit
 			r8, g8, b8 := uint8(r>>8), uint8(g>>8), uint8(b>>8)
-			
+
 			// Apply sepia formula
 			tr := uint8(float64(r8)*0.393 + float64(g8)*0.769 + float64(b8)*0.189)
 			tg := uint8(float64(r8)*0.349 + float64(g8)*0.686 + float64(b8)*0.168)
 			tb := uint8(float64(r8)*0.272 + float64(g8)*0.534 + float64(b8)*0.131)
-			
+
 			sepia.Set(x, y, color.RGBA{tr, tg, tb, uint8(a >> 8)})
 		}
 	}
@@ -137,10 +137,10 @@ func (ip *ImageProcessor) applyOverlay(base image.Image, overlayPath string) (im
 func (ip *ImageProcessor) addWatermark(img image.Image) image.Image {
 	// Create watermark text
 	watermarked := imaging.Clone(img)
-	
+
 	// TODO: Add text watermark using freetype library
 	// For now, just return the image
-	
+
 	return watermarked
 }
 
@@ -168,7 +168,7 @@ func (ip *ImageProcessor) CreatePhotoStrip(photos []string, template *models.Tem
 
 	// Create strip canvas
 	strip := image.NewRGBA(image.Rect(0, 0, stripWidth, stripHeight))
-	
+
 	// Fill background
 	bgColor := color.RGBA{255, 255, 255, 255}
 	draw.Draw(strip, strip.Bounds(), &image.Uniform{bgColor}, image.Point{}, draw.Src)
@@ -178,11 +178,11 @@ func (ip *ImageProcessor) CreatePhotoStrip(photos []string, template *models.Tem
 	for _, img := range images {
 		// Resize photo to fit
 		resized := imaging.Resize(img, stripWidth-2*spacing, photoHeight, imaging.Lanczos)
-		
+
 		// Draw photo
 		draw.Draw(strip, image.Rect(spacing, currentY, stripWidth-spacing, currentY+photoHeight),
 			resized, image.Point{}, draw.Over)
-		
+
 		currentY += photoHeight + spacing
 	}
 

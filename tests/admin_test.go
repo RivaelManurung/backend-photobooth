@@ -8,6 +8,7 @@ import (
 	"backendphotobooth/models"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -22,13 +23,13 @@ import (
 
 type AdminTestSuite struct {
 	suite.Suite
-	router           *gin.Engine
-	handler          *handlers.AdminHandler
-	cfg              *config.Config
-	adminToken       string
-	userToken        string
-	adminID          uint
-	regularUserID    uint
+	router        *gin.Engine
+	handler       *handlers.AdminHandler
+	cfg           *config.Config
+	adminToken    string
+	userToken     string
+	adminID       uint
+	regularUserID uint
 }
 
 func (suite *AdminTestSuite) SetupSuite() {
@@ -37,7 +38,7 @@ func (suite *AdminTestSuite) SetupSuite() {
 	assert.NoError(suite.T(), err)
 
 	database.DB = db
-	database.AutoMigrate()
+	assert.NoError(suite.T(), database.AutoMigrate())
 
 	// Setup config
 	suite.cfg = &config.Config{
@@ -80,14 +81,14 @@ func (suite *AdminTestSuite) SetupSuite() {
 	suite.userToken = userToken
 
 	// Setup handler
-	suite.handler = handlers.NewAdminHandler()
+	suite.handler = handlers.NewAdminHandler(nil, nil)
 
 	// Setup router
 	gin.SetMode(gin.TestMode)
 	suite.router = gin.New()
 
 	v1 := suite.router.Group("/api/v1")
-	v1.Use(middleware.AuthMiddleware(suite.cfg))
+	v1.Use(middleware.AuthMiddleware(suite.cfg, nil))
 	{
 		admin := v1.Group("/admin")
 		admin.Use(middleware.AdminMiddleware())
@@ -119,7 +120,7 @@ func (suite *AdminTestSuite) TestGetUsersAsAdmin() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	users := response["users"].([]interface{})
 	assert.GreaterOrEqual(suite.T(), len(users), 2)
@@ -156,7 +157,7 @@ func (suite *AdminTestSuite) TestGetUsersPagination() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	users := response["users"].([]interface{})
 	assert.Equal(suite.T(), 10, len(users))
@@ -172,7 +173,7 @@ func (suite *AdminTestSuite) TestGetSingleUser() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	user := response["user"].(map[string]interface{})
 	assert.NotNil(suite.T(), user)
@@ -209,7 +210,7 @@ func (suite *AdminTestSuite) TestDeleteUser() {
 	}
 	database.DB.Create(&userToDelete)
 
-	req, _ := http.NewRequest("DELETE", "/api/v1/admin/users/"+string(rune(userToDelete.ID)), nil)
+	req, _ := http.NewRequest("DELETE", "/api/v1/admin/users/"+fmt.Sprintf("%d", userToDelete.ID), nil)
 	req.Header.Set("Authorization", "Bearer "+suite.adminToken)
 
 	w := httptest.NewRecorder()
@@ -233,7 +234,7 @@ func (suite *AdminTestSuite) TestGetStats() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	assert.NotNil(suite.T(), response["total_users"])
 	assert.NotNil(suite.T(), response["total_photos"])
@@ -250,7 +251,7 @@ func (suite *AdminTestSuite) TestGetAnalytics() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	assert.NotNil(suite.T(), response["report"])
 }

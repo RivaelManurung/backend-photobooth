@@ -3,6 +3,7 @@ package handlers
 import (
 	"backendphotobooth/database"
 	"backendphotobooth/models"
+	"backendphotobooth/utils"
 	"net/http"
 	"strconv"
 
@@ -45,7 +46,7 @@ func (h *AuditHandler) GetAuditLogs(c *gin.Context) {
 
 	logs, total, err := models.GetAuditLogs(database.DB, filters, limit, offset)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch audit logs"})
+		utils.InternalError(c, "Failed to fetch audit logs", err)
 		return
 	}
 
@@ -69,7 +70,7 @@ func (h *AuditHandler) GetUserAuditTrail(c *gin.Context) {
 
 	logs, err := models.GetUserAuditTrail(database.DB, uid, limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch audit trail"})
+		utils.InternalError(c, "Failed to fetch audit trail", err)
 		return
 	}
 
@@ -91,7 +92,7 @@ func (h *AuditHandler) GetResourceAuditTrail(c *gin.Context) {
 
 	logs, err := models.GetResourceAuditTrail(database.DB, resource, resourceID, limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch audit trail"})
+		utils.InternalError(c, "Failed to fetch audit trail", err)
 		return
 	}
 
@@ -172,7 +173,7 @@ func (h *AuditHandler) ExportAuditLogs(c *gin.Context) {
 
 	logs, _, err := models.GetAuditLogs(database.DB, filters, 10000, 0)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch audit logs"})
+		utils.InternalError(c, "Failed to fetch audit logs", err)
 		return
 	}
 
@@ -181,7 +182,7 @@ func (h *AuditHandler) ExportAuditLogs(c *gin.Context) {
 	c.Header("Content-Disposition", "attachment; filename=audit_logs.csv")
 
 	// Write CSV header
-	c.Writer.Write([]byte("Timestamp,User,Action,Resource,Resource ID,IP Address,Status\n"))
+	_, _ = c.Writer.Write([]byte("Timestamp,User,Action,Resource,Resource ID,IP Address,Status\n"))
 
 	// Write audit log data
 	for _, log := range logs {
@@ -194,6 +195,6 @@ func (h *AuditHandler) ExportAuditLogs(c *gin.Context) {
 				log.IPAddress + "," +
 				log.Status + "\n",
 		)
-		c.Writer.Write(line)
+		_, _ = c.Writer.Write(line)
 	}
 }

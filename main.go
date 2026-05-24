@@ -18,13 +18,60 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+type AppContainer struct {
+	Config            *config.Config
+	Storage           *services.StorageService
+	ImageProcessor    *services.ImageProcessor
+	GoPayQRIS         *services.GoPayQRISService
+	Payment           *services.PaymentService
+	TemplateProcessor *services.TemplateProcessor
+	Redis             *services.RedisService
+	Queue             *services.QueueService
+	Session           *services.SessionService
+	WSHub             *services.Hub
+}
+
+func initServices(cfg *config.Config) *AppContainer {
+	redisService, err := services.NewRedisService(cfg)
+	if err != nil {
+		if cfg.Server.Environment == "release" {
+			log.Fatalf("Failed to initialize Redis in release mode: %v", err)
+		}
+		log.Printf("Redis unavailable, continuing without Redis-backed rate limits and queue: %v", err)
+	}
+
+	storageService := services.NewStorageService(cfg)
+	imageProcessor := services.NewImageProcessor(storageService)
+	goPayQRISService := services.NewGoPayQRISService(cfg)
+	sessionService := services.NewSessionService()
+	paymentService := services.NewPaymentService(database.DB, goPayQRISService, sessionService)
+	templateProcessor := services.NewTemplateProcessor("./uploads/templates")
+	queueService := services.NewQueueService(redisService)
+
+	wsHub := services.NewHub()
+	go wsHub.Run()
+
+	return &AppContainer{
+		Config:            cfg,
+		Storage:           storageService,
+		ImageProcessor:    imageProcessor,
+		GoPayQRIS:         goPayQRISService,
+		Payment:           paymentService,
+		TemplateProcessor: templateProcessor,
+		Redis:             redisService,
+		Queue:             queueService,
+		Session:           sessionService,
+		WSHub:             wsHub,
+	}
+}
+
 func main() {
 	// Load configuration
 	cfg := config.LoadConfig()
 
 	// Initialize Logger
 	utils.InitLogger(cfg.Server.Environment)
-	defer utils.Logger.Sync()
+	defer func() { _ = utils.Logger.Sync() }()
 
 	// Set Gin mode
 	gin.SetMode(cfg.Server.Environment)
@@ -34,42 +81,32 @@ func main() {
 		log.Fatal("Failed to initialize database:", err)
 	}
 
-	// Initialize services
-	storageService := services.NewStorageService(cfg)
-	imageProcessor := services.NewImageProcessor(storageService)
-	goPayQRISService := services.NewGoPayQRISService(cfg)
-	templateProcessor := services.NewTemplateProcessor("./uploads/templates")
-	redisService := services.NewRedisService(cfg)
-	queueService := services.NewQueueService(redisService)
-	sessionService := services.NewSessionService()
-
-	// Initialize WebSocket Hub
-	wsHub := services.NewHub()
-	go wsHub.Run()
+	// Initialize services via AppContainer
+	container := initServices(cfg)
 
 	// Initialize handlers
-	authHandler := handlers.NewAuthHandler(cfg)
-	templateHandler := handlers.NewTemplateHandler(storageService)
-	templateAdminHandler := handlers.NewTemplateAdminHandler(storageService, templateProcessor)
-	photoHandler := handlers.NewPhotoHandler(storageService, imageProcessor, sessionService)
-	paymentHandler := handlers.NewPaymentHandler(cfg)
-	goPayHandler := handlers.NewGoPayHandler(cfg, goPayQRISService, wsHub)
-	adminHandler := handlers.NewAdminHandler()
-	sessionHandler := handlers.NewSessionHandler(sessionService)
+	authHandler := handlers.NewAuthHandler(container.Config, container.Redis)
+	templateHandler := handlers.NewTemplateHandler(container.Storage)
+	templateAdminHandler := handlers.NewTemplateAdminHandler(container.Storage, container.TemplateProcessor)
+	photoHandler := handlers.NewPhotoHandler(container.Storage, container.ImageProcessor, container.Queue, container.Session)
+	paymentHandler := handlers.NewPaymentHandler(container.Config)
+	goPayHandler := handlers.NewGoPayHandler(container.Config, container.GoPayQRIS, container.Payment, container.WSHub)
+	adminHandler := handlers.NewAdminHandler(container.Redis, container.GoPayQRIS)
+	sessionHandler := handlers.NewSessionHandler(container.Session)
 	searchHandler := handlers.NewSearchHandler()
 	promoHandler := handlers.NewPromoHandler()
-	twoFAHandler := handlers.NewTwoFAHandler(cfg)
+	twoFAHandler := handlers.NewTwoFAHandler(container.Config)
 	auditHandler := handlers.NewAuditHandler()
 	docsHandler := handlers.NewDocsHandler()
-	wsHandler := handlers.NewWebSocketHandler(wsHub)
-	photoHandler.SetQueueService(queueService)
+	wsHandler := handlers.NewWebSocketHandler(container.WSHub)
 
 	// Setup Router
-	router := routes.SetupRouter(cfg,
+	router := routes.SetupRouter(container.Config,
 		authHandler, templateHandler, templateAdminHandler,
 		photoHandler, paymentHandler, goPayHandler,
 		adminHandler, sessionHandler, searchHandler,
-		promoHandler, twoFAHandler, auditHandler, docsHandler, wsHandler, wsHub,
+		promoHandler, twoFAHandler, auditHandler, docsHandler, wsHandler, container.WSHub,
+		container.Redis,
 	)
 
 	// Configure HTTP Server
@@ -92,23 +129,32 @@ func main() {
 	}()
 
 	// Wait for interrupt signal to gracefully shutdown the server with
-	// a timeout of 5 seconds.
+	// a timeout of 30 seconds.
 	quit := make(chan os.Signal, 1)
-	// kill (no param) default send syscall.SIGTERM
-	// kill -2 is syscall.SIGINT
-	// kill -9 is syscall.SIGKILL but can't be caught, so no need to add it
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
-	log.Println("Shutting down server...")
+	log.Println("⚠️  Shutting down server...")
 
-	// The context is used to inform the server it has 5 seconds to finish
+	// The context is used to inform the server it has 30 seconds to finish
 	// the request it is currently handling
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	if err := srv.Shutdown(ctx); err != nil {
-		log.Fatal("Server forced to shutdown: ", err)
+		log.Fatal("❌ Server forced to shutdown: ", err)
 	}
 
-	log.Println("Server exiting")
+	// Close database connection
+	if db, err := database.DB.DB(); err == nil {
+		log.Println("📦 Closing database connection...")
+		db.Close()
+	}
+
+	// Close Redis connection
+	if container.Redis != nil {
+		log.Println("🔑 Closing Redis connection...")
+		container.Redis.Client().Close()
+	}
+
+	log.Println("✅ Server exiting")
 }

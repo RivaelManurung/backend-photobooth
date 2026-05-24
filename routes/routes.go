@@ -30,7 +30,8 @@ func SetupRouter(cfg *config.Config,
 	auditHandler *handlers.AuditHandler,
 	docsHandler *handlers.DocsHandler,
 	wsHandler *handlers.WebSocketHandler,
-	wsHub *services.Hub) *gin.Engine {
+	wsHub *services.Hub,
+	redisService *services.RedisService) *gin.Engine {
 	_ = wsHub
 
 	// Create router
@@ -41,8 +42,11 @@ func SetupRouter(cfg *config.Config,
 	router.Use(middleware.ErrorHandlerMiddleware())
 	router.Use(middleware.RequestIDMiddleware())
 
-	// 2. Security Headers Middleware
-	router.Use(middleware.SecurityMiddleware())
+	// 2. Global Rate Limit (100 req/min)
+	router.Use(middleware.RedisRateLimitMiddleware(redisService, 100, time.Minute, "global"))
+
+	// 3. Security Headers Middleware
+	router.Use(middleware.SecurityMiddleware(cfg.Server.Environment))
 
 	// 2. CORS Configuration
 	router.Use(cors.New(cors.Config{
@@ -56,8 +60,8 @@ func SetupRouter(cfg *config.Config,
 
 	// 3. Global Logging & Rate Limiting
 	router.Use(middleware.ZapLogger(utils.Logger))
-	router.Use(middleware.RateLimitMiddleware(200))
-	router.Use(middleware.AuditMiddleware())
+	// Global Rate Limit is already applied above
+	// router.Use(middleware.RedisRateLimitMiddleware(redisService, 100, time.Minute, "global"))
 
 	// Serve static files
 	router.Static("/uploads", "./uploads")
@@ -116,6 +120,7 @@ func SetupRouter(cfg *config.Config,
 
 		// Public routes
 		auth := v1.Group("/auth")
+		auth.Use(middleware.RedisRateLimitMiddleware(redisService, 5, time.Minute, "auth"))
 		{
 			auth.POST("/register", authHandler.Register)
 			auth.POST("/login", authHandler.Login)
@@ -126,7 +131,7 @@ func SetupRouter(cfg *config.Config,
 
 		// Templates
 		templates := v1.Group("/templates")
-		templates.Use(middleware.OptionalAuthMiddleware(cfg))
+		templates.Use(middleware.OptionalAuthMiddleware(cfg, redisService))
 		{
 			templates.GET("", templateHandler.GetTemplates)
 			templates.GET("/categories", templateHandler.GetTemplateCategories)
@@ -138,7 +143,7 @@ func SetupRouter(cfg *config.Config,
 
 		// Search
 		search := v1.Group("/search")
-		search.Use(middleware.OptionalAuthMiddleware(cfg))
+		search.Use(middleware.OptionalAuthMiddleware(cfg, redisService))
 		{
 			search.GET("", searchHandler.GlobalSearch)
 			search.GET("/templates", searchHandler.SearchTemplates)
@@ -148,7 +153,7 @@ func SetupRouter(cfg *config.Config,
 
 		// Protected routes
 		protected := v1.Group("")
-		protected.Use(middleware.AuthMiddleware(cfg))
+		protected.Use(middleware.AuthMiddleware(cfg, redisService))
 		{
 			// Profile
 			profile := protected.Group("/profile")
@@ -161,7 +166,7 @@ func SetupRouter(cfg *config.Config,
 			// Photos
 			photos := protected.Group("/photos")
 			{
-				photos.POST("", photoHandler.UploadPhoto)
+				photos.POST("", middleware.RedisRateLimitMiddleware(redisService, 20, time.Minute, "upload"), photoHandler.UploadPhoto)
 				photos.GET("", photoHandler.GetPhotos)
 				photos.GET("/:id", photoHandler.GetPhoto)
 				photos.DELETE("/:id", photoHandler.DeletePhoto)
@@ -173,7 +178,7 @@ func SetupRouter(cfg *config.Config,
 			// Orders
 			orders := protected.Group("/orders")
 			{
-				orders.POST("/subscription", paymentHandler.CreateSubscriptionOrder)
+				orders.POST("/subscription", middleware.IdempotencyMiddleware(), middleware.RedisRateLimitMiddleware(redisService, 3, time.Minute, "payment"), paymentHandler.CreateSubscriptionOrder)
 				orders.GET("", paymentHandler.GetOrders)
 				orders.GET("/:id", paymentHandler.GetOrder)
 				orders.POST("/:id/cancel", paymentHandler.CancelOrder)
@@ -182,7 +187,7 @@ func SetupRouter(cfg *config.Config,
 			// Payments
 			payment := protected.Group("/payment")
 			{
-				payment.POST("/qris/create", goPayHandler.CreateQRISPayment)
+				payment.POST("/qris/create", middleware.IdempotencyMiddleware(), middleware.RedisRateLimitMiddleware(redisService, 3, time.Minute, "payment"), goPayHandler.CreateQRISPayment)
 				payment.GET("/qris/:order_id", goPayHandler.GetQRISPayment)
 				payment.GET("/qris/:order_id/status", goPayHandler.CheckQRISStatus)
 				payment.POST("/qris/:order_id/cancel", goPayHandler.CancelQRISPayment)
@@ -210,6 +215,7 @@ func SetupRouter(cfg *config.Config,
 			protected.GET("/search/photos", searchHandler.SearchPhotos)
 
 			twoFA := protected.Group("/2fa")
+			twoFA.Use(middleware.RedisRateLimitMiddleware(redisService, 5, time.Minute, "2fa"))
 			{
 				twoFA.POST("/setup", twoFAHandler.SetupTwoFA)
 				twoFA.POST("/verify-enable", twoFAHandler.VerifyAndEnableTwoFA)
@@ -222,8 +228,9 @@ func SetupRouter(cfg *config.Config,
 
 		// Admin routes
 		admin := v1.Group("/admin")
-		admin.Use(middleware.AuthMiddleware(cfg))
+		admin.Use(middleware.AuthMiddleware(cfg, redisService))
 		admin.Use(middleware.AdminMiddleware())
+		admin.Use(middleware.AuditMiddleware())
 		{
 			admin.GET("/dashboard/stats", adminHandler.GetDashboardStats)
 			admin.GET("/health", adminHandler.GetSystemHealth)

@@ -5,31 +5,39 @@ import (
 	"backendphotobooth/database"
 	"backendphotobooth/middleware"
 	"backendphotobooth/models"
+	"backendphotobooth/services"
+	"backendphotobooth/utils"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
 
 type AuthHandler struct {
 	config *config.Config
+	redis  *services.RedisService
 }
 
-func NewAuthHandler(cfg *config.Config) *AuthHandler {
-	return &AuthHandler{config: cfg}
+func NewAuthHandler(cfg *config.Config, redis *services.RedisService) *AuthHandler {
+	return &AuthHandler{
+		config: cfg,
+		redis:  redis,
+	}
 }
 
 type RegisterRequest struct {
-	Name     string `json:"name" binding:"required"`
-	Email    string `json:"email" binding:"required,email"`
-	Password string `json:"password" binding:"required,min=6"`
-	Phone    string `json:"phone"`
+	Name     string `json:"name" binding:"required,max=255"`
+	Email    string `json:"email" binding:"required,email,max=255"`
+	Password string `json:"password" binding:"required,min=8,max=128"`
+	Phone    string `json:"phone" binding:"max=32"`
 }
 
 type LoginRequest struct {
-	Email    string `json:"email" binding:"required,email"`
-	Password string `json:"password" binding:"required"`
+	Email    string `json:"email" binding:"required,email,max=255"`
+	Password string `json:"password" binding:"required,min=8,max=128"`
 }
 
 type LoginResponse struct {
@@ -42,14 +50,14 @@ type LoginResponse struct {
 func (h *AuthHandler) Register(c *gin.Context) {
 	var req RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	// Check if user already exists
 	var existingUser models.User
 	if err := database.DB.Where("email = ?", req.Email).First(&existingUser).Error; err == nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "Email already registered"})
+		utils.Conflict(c, "Email already registered")
 		return
 	}
 
@@ -65,25 +73,25 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	}
 
 	if err := user.HashPassword(req.Password); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
+		utils.InternalError(c, "Failed to hash password", err)
 		return
 	}
 
 	if err := database.DB.Create(&user).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user"})
+		utils.InternalError(c, "Failed to create user", err)
 		return
 	}
 
 	// Generate tokens
 	accessToken, err := middleware.GenerateToken(&user, h.config)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate token"})
+		utils.InternalError(c, "Failed to generate token", err)
 		return
 	}
 
 	refreshToken, err := middleware.GenerateRefreshToken(&user, h.config)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate refresh token"})
+		utils.InternalError(c, "Failed to generate refresh token", err)
 		return
 	}
 
@@ -100,26 +108,26 @@ func (h *AuthHandler) Register(c *gin.Context) {
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	// Find user
 	var user models.User
 	if err := database.DB.Where("email = ?", req.Email).First(&user).Error; err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
+		utils.Unauthorized(c, "Invalid credentials")
 		return
 	}
 
 	// Check password
 	if !user.CheckPassword(req.Password) {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
+		utils.Unauthorized(c, "Invalid credentials")
 		return
 	}
 
 	// Check if user is active
 	if !user.IsActive {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Account is deactivated"})
+		utils.Forbidden(c, "Account is deactivated")
 		return
 	}
 
@@ -131,13 +139,13 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	// Generate tokens
 	accessToken, err := middleware.GenerateToken(&user, h.config)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate token"})
+		utils.InternalError(c, "Failed to generate token", err)
 		return
 	}
 
 	refreshToken, err := middleware.GenerateRefreshToken(&user, h.config)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate refresh token"})
+		utils.InternalError(c, "Failed to generate refresh token", err)
 		return
 	}
 
@@ -152,7 +160,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 func (h *AuthHandler) GetProfile(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
@@ -163,18 +171,18 @@ func (h *AuthHandler) GetProfile(c *gin.Context) {
 func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
 	var req struct {
-		Name   string `json:"name"`
-		Phone  string `json:"phone"`
+		Name   string `json:"name" binding:"max=255"`
+		Phone  string `json:"phone" binding:"max=32"`
 		Avatar string `json:"avatar"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
@@ -190,7 +198,7 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 	}
 
 	if err := database.DB.Save(user).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update profile"})
+		utils.InternalError(c, "Failed to update profile", err)
 		return
 	}
 
@@ -201,43 +209,124 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 func (h *AuthHandler) ChangePassword(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
 	var req struct {
-		CurrentPassword string `json:"current_password" binding:"required"`
-		NewPassword     string `json:"new_password" binding:"required,min=6"`
+		CurrentPassword string `json:"current_password" binding:"required,min=8,max=128"`
+		NewPassword     string `json:"new_password" binding:"required,min=8,max=128"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	// Verify current password
 	if !user.CheckPassword(req.CurrentPassword) {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Current password is incorrect"})
+		utils.Unauthorized(c, "Current password is incorrect")
 		return
 	}
 
 	// Hash new password
 	if err := user.HashPassword(req.NewPassword); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
+		utils.InternalError(c, "Failed to hash password", err)
 		return
 	}
 
 	if err := database.DB.Save(user).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update password"})
+		utils.InternalError(c, "Failed to update password", err)
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Password updated successfully"})
 }
 
+// RefreshToken issues new tokens
+func (h *AuthHandler) RefreshToken(c *gin.Context) {
+	var req struct {
+		RefreshToken string `json:"refresh_token" binding:"required"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.BadRequest(c, err.Error())
+		return
+	}
+
+	// 1. Blacklist check (Rotation protection)
+	if h.redis != nil {
+		isBlacklisted, _ := h.redis.Client().Exists(c, "blacklist:"+req.RefreshToken).Result()
+		if isBlacklisted > 0 {
+			// REUSE DETECTED: A refresh token was used twice.
+			// In a real app, you would invalidate all sessions for this user.
+			utils.Unauthorized(c, "Token reuse detected. Please login again.")
+			return
+		}
+	}
+
+	// 2. Parse and validate refresh token
+	token, err := jwt.ParseWithClaims(req.RefreshToken, &middleware.Claims{}, func(token *jwt.Token) (interface{}, error) {
+		return []byte(h.config.JWT.Secret), nil
+	})
+
+	if err != nil || !token.Valid {
+		utils.Unauthorized(c, "Invalid refresh token")
+		return
+	}
+
+	claims, ok := token.Claims.(*middleware.Claims)
+	if !ok {
+		utils.Unauthorized(c, "Invalid token claims")
+		return
+	}
+
+	// 3. Get user
+	var user models.User
+	if err := database.DB.First(&user, claims.UserID).Error; err != nil {
+		utils.Unauthorized(c, "User not found")
+		return
+	}
+
+	// 4. Blacklist the OLD refresh token (Rotation)
+	if h.redis != nil {
+		h.redis.Client().Set(c, "blacklist:"+req.RefreshToken, "1", h.config.JWT.RefreshExpiration)
+	}
+
+	// 5. Generate NEW tokens
+	accessToken, err := middleware.GenerateToken(&user, h.config)
+	if err != nil {
+		utils.InternalError(c, "Failed to generate access token", err)
+		return
+	}
+
+	newRefreshToken, err := middleware.GenerateRefreshToken(&user, h.config)
+	if err != nil {
+		utils.InternalError(c, "Failed to generate refresh token", err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"access_token":  accessToken,
+		"refresh_token": newRefreshToken,
+	})
+}
+
 // Logout handles user logout
 func (h *AuthHandler) Logout(c *gin.Context) {
-	// In a production app, you would invalidate the token here
-	// For now, just return success
-	c.JSON(http.StatusOK, gin.H{"message": "Logged out successfully"})
+	authHeader := c.GetHeader("Authorization")
+	if authHeader != "" {
+		parts := strings.Split(authHeader, " ")
+		if len(parts) == 2 && parts[0] == "Bearer" {
+			tokenString := parts[1]
+			// Blacklist token in Redis for its remaining TTL (default 24h for safety)
+			if h.redis != nil {
+				h.redis.Client().Set(c, "blacklist:"+tokenString, "1", 24*time.Hour)
+			}
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "Logged out successfully",
+	})
 }

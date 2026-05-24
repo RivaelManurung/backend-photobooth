@@ -19,36 +19,36 @@ const (
 
 // Session represents a photo booth session
 type Session struct {
-	ID          uint           `gorm:"primarykey" json:"id"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
-	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
-	
+	ID        uint           `gorm:"primarykey" json:"id"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
+
 	// Session Info
-	SessionID   string         `gorm:"uniqueIndex;not null" json:"session_id"`
-	Token       string         `gorm:"uniqueIndex;not null" json:"token"` // Secure random token for public sessions
-	UserID      *uint          `gorm:"index" json:"user_id"` // Optional, can be guest
-	User        *User          `gorm:"foreignKey:UserID" json:"user,omitempty"`
-	
+	SessionID string `gorm:"uniqueIndex;not null" json:"session_id"`
+	Token     string `gorm:"uniqueIndex;not null" json:"token"`                          // Secure random token for public sessions
+	UserID    *uint  `gorm:"index;index:idx_sessions_user_status_expiry" json:"user_id"` // Optional, can be guest
+	User      *User  `gorm:"foreignKey:UserID" json:"user,omitempty"`
+
 	// Event Details
-	EventName   string         `json:"event_name"`
-	EventType   string         `json:"event_type"` // birthday, wedding, corporate, etc
-	Location    string         `json:"location"`
-	
+	EventName string `json:"event_name"`
+	EventType string `json:"event_type"` // birthday, wedding, corporate, etc
+	Location  string `json:"location"`
+
 	// Session Configuration
-	TemplateID  uint           `json:"template_id"`
-	Template    Template       `gorm:"foreignKey:TemplateID" json:"template,omitempty"`
-	LayoutCount int            `json:"layout_count"`
-	
+	TemplateID  uint     `json:"template_id"`
+	Template    Template `gorm:"foreignKey:TemplateID" json:"template,omitempty"`
+	LayoutCount int      `json:"layout_count"`
+
 	// Status
-	Status      string         `gorm:"default:'DRAFT'" json:"status"`
-	ExpiresAt   time.Time      `json:"expires_at"`
-	
+	Status    string    `gorm:"default:'DRAFT';index:idx_sessions_user_status_expiry" json:"status"`
+	ExpiresAt time.Time `gorm:"index:idx_sessions_user_status_expiry" json:"expires_at"`
+
 	// Stats
-	PhotoCount  int            `gorm:"default:0" json:"photo_count"`
-	
+	PhotoCount int `gorm:"default:0" json:"photo_count"`
+
 	// Relations
-	Photos      []Photo        `gorm:"foreignKey:SessionID;references:SessionID" json:"photos,omitempty"`
+	Photos []Photo `gorm:"foreignKey:SessionID;references:SessionID" json:"photos,omitempty"`
 }
 
 // IsExpired checks if session is expired

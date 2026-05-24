@@ -5,6 +5,7 @@ import (
 	"backendphotobooth/middleware"
 	"backendphotobooth/models"
 	"backendphotobooth/services"
+	"backendphotobooth/utils"
 	"net/http"
 	"strconv"
 
@@ -47,9 +48,9 @@ func (h *TemplateHandler) GetTemplates(c *gin.Context) {
 
 	// Check user subscription for access control
 	user, _ := middleware.GetCurrentUser(c)
-	
+
 	if err := query.Order("is_featured DESC, usage_count DESC").Find(&templates).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch templates"})
+		utils.InternalError(c, "Failed to fetch templates", err)
 		return
 	}
 
@@ -82,19 +83,19 @@ func (h *TemplateHandler) GetTemplate(c *gin.Context) {
 
 	var template models.Template
 	if err := database.DB.First(&template, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Template not found"})
+		utils.NotFound(c, "Template not found")
 		return
 	}
 
 	// Check access
 	user, _ := middleware.GetCurrentUser(c)
 	if user == nil && template.IsPremium {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Premium template requires authentication"})
+		utils.Forbidden(c, "Premium template requires authentication")
 		return
 	}
 
 	if user != nil && !template.IsAccessibleBy(user) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Subscription upgrade required"})
+		utils.Forbidden(c, "Subscription upgrade required")
 		return
 	}
 
@@ -110,14 +111,14 @@ func (h *TemplateHandler) GetTemplate(c *gin.Context) {
 func (h *TemplateHandler) CreateTemplate(c *gin.Context) {
 	var template models.Template
 	if err := c.ShouldBindJSON(&template); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	template.IsActive = true
 
 	if err := database.DB.Create(&template).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create template"})
+		utils.InternalError(c, "Failed to create template", err)
 		return
 	}
 
@@ -130,17 +131,17 @@ func (h *TemplateHandler) UpdateTemplate(c *gin.Context) {
 
 	var template models.Template
 	if err := database.DB.First(&template, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Template not found"})
+		utils.NotFound(c, "Template not found")
 		return
 	}
 
 	if err := c.ShouldBindJSON(&template); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	if err := database.DB.Save(&template).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update template"})
+		utils.InternalError(c, "Failed to update template", err)
 		return
 	}
 
@@ -153,13 +154,13 @@ func (h *TemplateHandler) DeleteTemplate(c *gin.Context) {
 
 	var template models.Template
 	if err := database.DB.First(&template, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Template not found"})
+		utils.NotFound(c, "Template not found")
 		return
 	}
 
 	// Soft delete
 	if err := database.DB.Delete(&template).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete template"})
+		utils.InternalError(c, "Failed to delete template", err)
 		return
 	}
 
@@ -170,7 +171,7 @@ func (h *TemplateHandler) DeleteTemplate(c *gin.Context) {
 func (h *TemplateHandler) UploadTemplateAsset(c *gin.Context) {
 	file, err := c.FormFile("file")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "No file uploaded"})
+		utils.BadRequest(c, "No file uploaded")
 		return
 	}
 
@@ -179,7 +180,7 @@ func (h *TemplateHandler) UploadTemplateAsset(c *gin.Context) {
 	// Upload file
 	url, err := h.storageService.UploadFile(file, "templates/"+assetType)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		utils.InternalError(c, err.Error(), err)
 		return
 	}
 
@@ -209,18 +210,18 @@ func (h *TemplateHandler) IncrementTemplateUsage(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseUint(idStr, 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid template ID"})
+		utils.BadRequest(c, "Invalid template ID")
 		return
 	}
 
 	var template models.Template
 	if err := database.DB.First(&template, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Template not found"})
+		utils.NotFound(c, "Template not found")
 		return
 	}
 
 	if err := template.IncrementUsage(database.DB); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update usage"})
+		utils.InternalError(c, "Failed to update usage", err)
 		return
 	}
 

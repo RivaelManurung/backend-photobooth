@@ -8,15 +8,17 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	
+
 	"backendphotobooth/database"
+	"backendphotobooth/middleware"
 	"backendphotobooth/models"
 	"backendphotobooth/services"
+	"backendphotobooth/utils"
 )
 
 type TemplateAdminHandler struct {
-	storageService     *services.StorageService
-	templateProcessor  *services.TemplateProcessor
+	storageService    *services.StorageService
+	templateProcessor *services.TemplateProcessor
 }
 
 func NewTemplateAdminHandler(storage *services.StorageService, processor *services.TemplateProcessor) *TemplateAdminHandler {
@@ -30,7 +32,7 @@ func NewTemplateAdminHandler(storage *services.StorageService, processor *servic
 func (h *TemplateAdminHandler) CreateTemplate(c *gin.Context) {
 	// Parse multipart form
 	if err := c.Request.ParseMultipartForm(32 << 20); err != nil { // 32 MB max
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse form"})
+		utils.BadRequest(c, "Failed to parse form")
 		return
 	}
 
@@ -49,7 +51,7 @@ func (h *TemplateAdminHandler) CreateTemplate(c *gin.Context) {
 
 	// Validate required fields
 	if name == "" || category == "" || layoutType == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Missing required fields"})
+		utils.BadRequest(c, "Missing required fields")
 		return
 	}
 
@@ -74,14 +76,14 @@ func (h *TemplateAdminHandler) CreateTemplate(c *gin.Context) {
 	// Handle background image upload
 	backgroundFile, err := c.FormFile("background")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Background image is required"})
+		utils.BadRequest(c, "Background image is required")
 		return
 	}
 
 	// Upload background to storage (Supabase or local)
 	backgroundPath, err := h.storageService.UploadFile(backgroundFile, "templates/backgrounds")
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to upload background: %v", err)})
+		utils.InternalError(c, "Failed to upload background", err)
 		return
 	}
 
@@ -116,7 +118,7 @@ func (h *TemplateAdminHandler) CreateTemplate(c *gin.Context) {
 
 	// Save to database
 	if err := database.DB.Create(&template).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create template"})
+		utils.InternalError(c, "Failed to create template", err)
 		return
 	}
 
@@ -137,13 +139,13 @@ func (h *TemplateAdminHandler) UpdateTemplate(c *gin.Context) {
 
 	var template models.Template
 	if err := database.DB.First(&template, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Template not found"})
+		utils.NotFound(c, "Template not found")
 		return
 	}
 
 	// Parse multipart form
 	if err := c.Request.ParseMultipartForm(32 << 20); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse form"})
+		utils.BadRequest(c, "Failed to parse form")
 		return
 	}
 
@@ -199,9 +201,9 @@ func (h *TemplateAdminHandler) UpdateTemplate(c *gin.Context) {
 	if backgroundFile, err := c.FormFile("background"); err == nil {
 		// Delete old background if exists
 		if template.BackgroundURL != "" {
-			h.storageService.DeleteFile(template.BackgroundURL)
+			_ = h.storageService.DeleteFile(template.BackgroundURL)
 		}
-		
+
 		// Upload new background
 		backgroundPath, err := h.storageService.UploadFile(backgroundFile, "templates/backgrounds")
 		if err == nil {
@@ -213,7 +215,7 @@ func (h *TemplateAdminHandler) UpdateTemplate(c *gin.Context) {
 
 	// Save updates
 	if err := database.DB.Save(&template).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update template"})
+		utils.InternalError(c, "Failed to update template", err)
 		return
 	}
 
@@ -234,15 +236,29 @@ func (h *TemplateAdminHandler) DeleteTemplate(c *gin.Context) {
 
 	var template models.Template
 	if err := database.DB.First(&template, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Template not found"})
+		utils.NotFound(c, "Template not found")
 		return
 	}
 
 	// Soft delete
 	if err := database.DB.Delete(&template).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete template"})
+		utils.InternalError(c, "Failed to delete template", err)
 		return
 	}
+
+	// Explicit audit log for template deletion
+	admin, _ := middleware.GetCurrentUser(c)
+	auditLog := &models.AuditLog{
+		UserID:     &admin.ID,
+		ActorEmail: admin.Email,
+		Action:     "DELETE_TEMPLATE",
+		Resource:   "template",
+		ResourceID: id,
+		Status:     "success",
+		IPAddress:  c.ClientIP(),
+	}
+	_ = auditLog.SetOldValues(template)
+	_ = models.CreateAuditLog(database.DB, auditLog)
 
 	c.JSON(http.StatusOK, gin.H{"message": "Template deleted successfully"})
 }
@@ -276,7 +292,7 @@ func (h *TemplateAdminHandler) GetAllTemplates(c *gin.Context) {
 	query.Count(&total)
 
 	if err := query.Offset(offset).Limit(limit).Order("created_at DESC").Find(&templates).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch templates"})
+		utils.InternalError(c, "Failed to fetch templates", err)
 		return
 	}
 
@@ -311,7 +327,7 @@ func (h *TemplateAdminHandler) GetTemplateAnalytics(c *gin.Context) {
 		Order("usage_count DESC").
 		Limit(10).
 		Find(&analytics).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch analytics"})
+		utils.InternalError(c, "Failed to fetch analytics", err)
 		return
 	}
 
@@ -324,14 +340,14 @@ func (h *TemplateAdminHandler) ToggleTemplateStatus(c *gin.Context) {
 
 	var template models.Template
 	if err := database.DB.First(&template, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Template not found"})
+		utils.NotFound(c, "Template not found")
 		return
 	}
 
 	template.IsActive = !template.IsActive
 
 	if err := database.DB.Save(&template).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update status"})
+		utils.InternalError(c, "Failed to update status", err)
 		return
 	}
 
@@ -347,14 +363,14 @@ func (h *TemplateAdminHandler) ToggleTemplateFeatured(c *gin.Context) {
 
 	var template models.Template
 	if err := database.DB.First(&template, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Template not found"})
+		utils.NotFound(c, "Template not found")
 		return
 	}
 
 	template.IsFeatured = !template.IsFeatured
 
 	if err := database.DB.Save(&template).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update featured status"})
+		utils.InternalError(c, "Failed to update featured status", err)
 		return
 	}
 
@@ -370,7 +386,7 @@ func (h *TemplateAdminHandler) DuplicateTemplate(c *gin.Context) {
 
 	var original models.Template
 	if err := database.DB.First(&original, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Template not found"})
+		utils.NotFound(c, "Template not found")
 		return
 	}
 
@@ -386,7 +402,7 @@ func (h *TemplateAdminHandler) DuplicateTemplate(c *gin.Context) {
 	duplicate.UpdatedAt = time.Now()
 
 	if err := database.DB.Create(&duplicate).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to duplicate template"})
+		utils.InternalError(c, "Failed to duplicate template", err)
 		return
 	}
 
@@ -399,11 +415,11 @@ func (h *TemplateAdminHandler) DuplicateTemplate(c *gin.Context) {
 // GetTemplateCategories returns all unique categories
 func (h *TemplateAdminHandler) GetTemplateCategories(c *gin.Context) {
 	var categories []string
-	
+
 	if err := database.DB.Model(&models.Template{}).
 		Distinct("category").
 		Pluck("category", &categories).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch categories"})
+		utils.InternalError(c, "Failed to fetch categories", err)
 		return
 	}
 

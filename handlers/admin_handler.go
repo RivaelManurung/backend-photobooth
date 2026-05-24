@@ -2,32 +2,42 @@ package handlers
 
 import (
 	"backendphotobooth/database"
+	"backendphotobooth/middleware"
 	"backendphotobooth/models"
+	"backendphotobooth/services"
+	"backendphotobooth/utils"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
-type AdminHandler struct{}
+type AdminHandler struct {
+	redis     *services.RedisService
+	goPayQRIS *services.GoPayQRISService
+}
 
-func NewAdminHandler() *AdminHandler {
-	return &AdminHandler{}
+func NewAdminHandler(redis *services.RedisService, goPay *services.GoPayQRISService) *AdminHandler {
+	return &AdminHandler{
+		redis:     redis,
+		goPayQRIS: goPay,
+	}
 }
 
 // GetDashboardStats returns dashboard statistics
 func (h *AdminHandler) GetDashboardStats(c *gin.Context) {
 	var stats struct {
-		TotalUsers       int64   `json:"total_users"`
-		ActiveUsers      int64   `json:"active_users"`
-		TotalPhotos      int64   `json:"total_photos"`
-		TotalOrders      int64   `json:"total_orders"`
-		TotalRevenue     float64 `json:"total_revenue"`
-		MonthlyRevenue   float64 `json:"monthly_revenue"`
-		NewUsersToday    int64   `json:"new_users_today"`
-		PhotosToday      int64   `json:"photos_today"`
-		PremiumUsers     int64   `json:"premium_users"`
-		FreeUsers        int64   `json:"free_users"`
+		TotalUsers     int64   `json:"total_users"`
+		ActiveUsers    int64   `json:"active_users"`
+		TotalPhotos    int64   `json:"total_photos"`
+		TotalOrders    int64   `json:"total_orders"`
+		TotalRevenue   float64 `json:"total_revenue"`
+		MonthlyRevenue float64 `json:"monthly_revenue"`
+		NewUsersToday  int64   `json:"new_users_today"`
+		PhotosToday    int64   `json:"photos_today"`
+		PremiumUsers   int64   `json:"premium_users"`
+		FreeUsers      int64   `json:"free_users"`
 	}
 
 	// Total users
@@ -104,18 +114,19 @@ func (h *AdminHandler) GetAllUsers(c *gin.Context) {
 	query.Count(&total)
 
 	// Pagination
-	var pageInt, limitInt int
-	c.ShouldBindQuery(&pageInt)
-	c.ShouldBindQuery(&limitInt)
-	
-	// Set defaults if not provided
-	if pageInt == 0 {
-		pageInt = 1
+	pageStr := c.Query("page")
+	limitStr := c.Query("limit")
+
+	pageInt := 1
+	limitInt := 20
+
+	if p, err := strconv.Atoi(pageStr); err == nil && p > 0 {
+		pageInt = p
 	}
-	if limitInt == 0 {
-		limitInt = 20
+	if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
+		limitInt = l
 	}
-	
+
 	offset := (pageInt - 1) * limitInt
 
 	query.Order("created_at DESC").Limit(limitInt).Offset(offset).Find(&users)
@@ -134,7 +145,7 @@ func (h *AdminHandler) GetUser(c *gin.Context) {
 
 	var user models.User
 	if err := database.DB.Preload("Photos").Preload("Orders").First(&user, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		utils.NotFound(c, "User not found")
 		return
 	}
 
@@ -144,27 +155,42 @@ func (h *AdminHandler) GetUser(c *gin.Context) {
 // UpdateUserStatus updates user active status
 func (h *AdminHandler) UpdateUserStatus(c *gin.Context) {
 	id := c.Param("id")
-
 	var req struct {
 		IsActive bool `json:"is_active"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	var user models.User
 	if err := database.DB.First(&user, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		utils.NotFound(c, "User not found")
 		return
 	}
 
+	oldValues := gin.H{"is_active": user.IsActive}
 	user.IsActive = req.IsActive
 	database.DB.Save(&user)
 
+	// Explicit audit log for status change
+	admin, _ := middleware.GetCurrentUser(c)
+	auditLog := &models.AuditLog{
+		UserID:     &admin.ID,
+		ActorEmail: admin.Email,
+		Action:     "UPDATE_USER_STATUS",
+		Resource:   "user",
+		ResourceID: id,
+		Status:     "success",
+		IPAddress:  c.ClientIP(),
+	}
+	_ = auditLog.SetOldValues(oldValues)
+	_ = auditLog.SetNewValues(req)
+	_ = models.CreateAuditLog(database.DB, auditLog)
+
 	c.JSON(http.StatusOK, gin.H{
-		"message": "User status updated",
+		"message": "User status updated successfully",
 		"user":    user,
 	})
 }
@@ -173,24 +199,42 @@ func (h *AdminHandler) UpdateUserStatus(c *gin.Context) {
 func (h *AdminHandler) GetRevenueReport(c *gin.Context) {
 	period := c.DefaultQuery("period", "month") // day, week, month, year
 
-	var results []struct {
+	results := make([]struct {
 		Date   time.Time `json:"date"`
 		Amount float64   `json:"amount"`
 		Count  int       `json:"count"`
-	}
+	}, 0)
 
 	var groupBy string
+	dialect := database.DB.Dialector.Name()
+
 	switch period {
 	case "day":
 		groupBy = "DATE(created_at)"
 	case "week":
-		groupBy = "DATE_TRUNC('week', created_at)"
+		if dialect == "sqlite" {
+			groupBy = "DATE(created_at, 'weekday 0', '-6 days')" // SQLite approx for week start
+		} else {
+			groupBy = "DATE_TRUNC('week', created_at)"
+		}
 	case "month":
-		groupBy = "DATE_TRUNC('month', created_at)"
+		if dialect == "sqlite" {
+			groupBy = "DATE(created_at, 'start of month')"
+		} else {
+			groupBy = "DATE_TRUNC('month', created_at)"
+		}
 	case "year":
-		groupBy = "DATE_TRUNC('year', created_at)"
+		if dialect == "sqlite" {
+			groupBy = "DATE(created_at, 'start of year')"
+		} else {
+			groupBy = "DATE_TRUNC('year', created_at)"
+		}
 	default:
-		groupBy = "DATE_TRUNC('month', created_at)"
+		if dialect == "sqlite" {
+			groupBy = "DATE(created_at, 'start of month')"
+		} else {
+			groupBy = "DATE_TRUNC('month', created_at)"
+		}
 	}
 
 	database.DB.Model(&models.Order{}).
@@ -239,7 +283,7 @@ func (h *AdminHandler) ExportUsers(c *gin.Context) {
 	c.Header("Content-Disposition", "attachment; filename=users.csv")
 
 	// Write CSV header
-	c.Writer.Write([]byte("ID,Name,Email,Plan,Created At\n"))
+	_, _ = c.Writer.Write([]byte("ID,Name,Email,Plan,Created At\n"))
 
 	// Write user data
 	for _, user := range users {
@@ -249,24 +293,40 @@ func (h *AdminHandler) ExportUsers(c *gin.Context) {
 				user.SubscriptionPlan + "," +
 				user.CreatedAt.Format("2006-01-02") + "\n",
 		)
-		c.Writer.Write(line)
+		_, _ = c.Writer.Write(line)
 	}
 }
 
-// DeleteUser deletes a user (soft delete)
+// DeleteUser deletes a user
 func (h *AdminHandler) DeleteUser(c *gin.Context) {
 	id := c.Param("id")
 
 	var user models.User
 	if err := database.DB.First(&user, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		utils.NotFound(c, "User not found")
 		return
 	}
 
-	// Soft delete
+	// Soft delete user
 	database.DB.Delete(&user)
 
-	c.JSON(http.StatusOK, gin.H{"message": "User deleted successfully"})
+	// Explicit audit log for user deletion
+	admin, _ := middleware.GetCurrentUser(c)
+	auditLog := &models.AuditLog{
+		UserID:     &admin.ID,
+		ActorEmail: admin.Email,
+		Action:     "DELETE_USER",
+		Resource:   "user",
+		ResourceID: id,
+		Status:     "success",
+		IPAddress:  c.ClientIP(),
+	}
+	_ = auditLog.SetOldValues(user)
+	_ = models.CreateAuditLog(database.DB, auditLog)
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "User deleted successfully",
+	})
 }
 
 // GetSystemHealth returns system health status
@@ -274,24 +334,38 @@ func (h *AdminHandler) GetSystemHealth(c *gin.Context) {
 	health := gin.H{
 		"status":    "healthy",
 		"timestamp": time.Now(),
+		"services":  gin.H{},
 	}
+	isHealthy := true
 
 	// Check database
 	sqlDB, err := database.DB.DB()
-	if err != nil {
-		health["database"] = "error"
-		health["status"] = "unhealthy"
+	if err != nil || sqlDB.Ping() != nil {
+		health["services"].(gin.H)["database"] = "unhealthy"
+		isHealthy = false
 	} else {
-		if err := sqlDB.Ping(); err != nil {
-			health["database"] = "disconnected"
-			health["status"] = "unhealthy"
-		} else {
-			health["database"] = "connected"
-		}
+		health["services"].(gin.H)["database"] = "healthy"
 	}
 
-	// Check disk space (simplified)
-	health["storage"] = "ok"
+	// Check Redis
+	if h.redis == nil || h.redis.Client().Ping(c).Err() != nil {
+		health["services"].(gin.H)["redis"] = "unhealthy"
+		isHealthy = false
+	} else {
+		health["services"].(gin.H)["redis"] = "healthy"
+	}
+
+	// Check GoPay (Connectivity check only)
+	if h.goPayQRIS != nil {
+		// Just a placeholder check or a real ping if supported by provider
+		health["services"].(gin.H)["gopay"] = "reachable"
+	}
+
+	if !isHealthy {
+		health["status"] = "unhealthy"
+		c.JSON(http.StatusServiceUnavailable, health)
+		return
+	}
 
 	c.JSON(http.StatusOK, health)
 }

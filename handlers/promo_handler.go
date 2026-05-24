@@ -4,6 +4,7 @@ import (
 	"backendphotobooth/database"
 	"backendphotobooth/middleware"
 	"backendphotobooth/models"
+	"backendphotobooth/utils"
 	"net/http"
 	"strconv"
 	"strings"
@@ -22,37 +23,37 @@ func NewPromoHandler() *PromoHandler {
 func (h *PromoHandler) ValidatePromoCode(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
 	var req struct {
-		Code   string  `json:"code" binding:"required"`
-		Amount float64 `json:"amount" binding:"required"`
+		Code   string  `json:"code" binding:"required,min=3,max=64,alphanum"`
+		Amount float64 `json:"amount" binding:"required,gt=0"`
 		Plan   string  `json:"plan"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	// Find promo code
 	var promo models.PromoCode
 	if err := database.DB.Where("UPPER(code) = ?", strings.ToUpper(req.Code)).First(&promo).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Invalid promo code"})
+		utils.NotFound(c, "Invalid promo code")
 		return
 	}
 
 	// Check if valid
 	if !promo.IsValid() {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Promo code is expired or inactive"})
+		utils.BadRequest(c, "Promo code is expired or inactive")
 		return
 	}
 
 	// Check if user can use it
 	if !promo.CanBeUsedBy(database.DB, user.ID) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "You cannot use this promo code"})
+		utils.BadRequest(c, "You cannot use this promo code")
 		return
 	}
 
@@ -67,7 +68,7 @@ func (h *PromoHandler) ValidatePromoCode(c *gin.Context) {
 			}
 		}
 		if !applicable {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Promo code not applicable for this plan"})
+			utils.BadRequest(c, "Promo code not applicable for this plan")
 			return
 		}
 	}
@@ -76,8 +77,7 @@ func (h *PromoHandler) ValidatePromoCode(c *gin.Context) {
 	discount := promo.CalculateDiscount(req.Amount)
 
 	if discount == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":        "Minimum purchase amount not met",
+		utils.ValidationError(c, "Minimum purchase amount not met", gin.H{
 			"min_purchase": promo.MinPurchase,
 		})
 		return
@@ -95,7 +95,7 @@ func (h *PromoHandler) ValidatePromoCode(c *gin.Context) {
 func (h *PromoHandler) CreatePromoCode(c *gin.Context) {
 	var promo models.PromoCode
 	if err := c.ShouldBindJSON(&promo); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
@@ -105,7 +105,7 @@ func (h *PromoHandler) CreatePromoCode(c *gin.Context) {
 	// Check if code already exists
 	var existing models.PromoCode
 	if err := database.DB.Where("code = ?", promo.Code).First(&existing).Error; err == nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "Promo code already exists"})
+		utils.Conflict(c, "Promo code already exists")
 		return
 	}
 
@@ -114,7 +114,7 @@ func (h *PromoHandler) CreatePromoCode(c *gin.Context) {
 	promo.UsedCount = 0
 
 	if err := database.DB.Create(&promo).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create promo code"})
+		utils.InternalError(c, "Failed to create promo code", err)
 		return
 	}
 
@@ -156,7 +156,7 @@ func (h *PromoHandler) GetPromoCodes(c *gin.Context) {
 	offset := (page - 1) * limit
 
 	if err := query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&promos).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch promo codes"})
+		utils.InternalError(c, "Failed to fetch promo codes", err)
 		return
 	}
 
@@ -177,7 +177,7 @@ func (h *PromoHandler) GetPromoCode(c *gin.Context) {
 
 	var promo models.PromoCode
 	if err := database.DB.Preload("UsageHistory").First(&promo, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Promo code not found"})
+		utils.NotFound(c, "Promo code not found")
 		return
 	}
 
@@ -190,17 +190,17 @@ func (h *PromoHandler) UpdatePromoCode(c *gin.Context) {
 
 	var promo models.PromoCode
 	if err := database.DB.First(&promo, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Promo code not found"})
+		utils.NotFound(c, "Promo code not found")
 		return
 	}
 
 	if err := c.ShouldBindJSON(&promo); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		utils.BadRequest(c, err.Error())
 		return
 	}
 
 	if err := database.DB.Save(&promo).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update promo code"})
+		utils.InternalError(c, "Failed to update promo code", err)
 		return
 	}
 
@@ -216,12 +216,12 @@ func (h *PromoHandler) DeletePromoCode(c *gin.Context) {
 
 	var promo models.PromoCode
 	if err := database.DB.First(&promo, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Promo code not found"})
+		utils.NotFound(c, "Promo code not found")
 		return
 	}
 
 	if err := database.DB.Delete(&promo).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete promo code"})
+		utils.InternalError(c, "Failed to delete promo code", err)
 		return
 	}
 
@@ -238,7 +238,7 @@ func (h *PromoHandler) GetPromoUsageHistory(c *gin.Context) {
 		Preload("Order").
 		Order("created_at DESC").
 		Find(&usages).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch usage history"})
+		utils.InternalError(c, "Failed to fetch usage history", err)
 		return
 	}
 
@@ -254,7 +254,7 @@ func (h *PromoHandler) TogglePromoStatus(c *gin.Context) {
 
 	var promo models.PromoCode
 	if err := database.DB.First(&promo, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Promo code not found"})
+		utils.NotFound(c, "Promo code not found")
 		return
 	}
 

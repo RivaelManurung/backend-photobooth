@@ -206,10 +206,27 @@ func LoadConfig() *Config {
 		},
 	}
 
-	// Security Check: Ensure JWT secret is changed in production
-	if cfg.Server.Environment == "release" && cfg.JWT.Secret == "your-secret-key-change-in-production" {
-		log.Println("⚠️  WARNING: JWT_SECRET is still using the default value in production!")
-		log.Println("⚠️  Please set a secure JWT_SECRET environment variable.")
+	// Security Check: Ensure secure config in production
+	if cfg.Server.Environment == "release" {
+		if cfg.JWT.Secret == "" || len(cfg.JWT.Secret) < 32 || strings.Contains(cfg.JWT.Secret, "change-in-production") || strings.Contains(cfg.JWT.Secret, "your-secret") {
+			log.Fatal("💥 FATAL: Insecure JWT_SECRET in production. It must be at least 32 chars and not contain default placeholders.")
+		}
+
+		if cfg.Payment.GoPayMerchantID == "" || cfg.Payment.GoPaySecretKey == "" {
+			log.Fatal("💥 FATAL: GoPay credentials must exist in production.")
+		}
+
+		if cfg.Redis.Addr == "" && (cfg.Redis.Host == "" || cfg.Redis.Host == "localhost") {
+			log.Fatal("💥 FATAL: Redis URL/Host must exist and cannot be localhost in production.")
+		}
+
+		for _, origin := range cfg.Server.AllowOrigins {
+			if origin == "*" {
+				log.Fatal("💥 FATAL: Wildcard CORS '*' is not allowed in production.")
+			}
+		}
+	} else if cfg.JWT.Secret == "your-secret-key-change-in-production" {
+		log.Println("⚠️  WARNING: Using default JWT_SECRET for development. Do not use in production!")
 	}
 
 	return cfg

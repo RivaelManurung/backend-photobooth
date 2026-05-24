@@ -8,6 +8,7 @@ import (
 	"backendphotobooth/models"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -38,7 +39,7 @@ func (suite *PromoTestSuite) SetupSuite() {
 	assert.NoError(suite.T(), err)
 
 	database.DB = db
-	database.AutoMigrate()
+	assert.NoError(suite.T(), database.AutoMigrate())
 
 	// Setup config
 	suite.cfg = &config.Config{
@@ -106,23 +107,23 @@ func (suite *PromoTestSuite) SetupSuite() {
 	suite.router = gin.New()
 
 	v1 := suite.router.Group("/api/v1")
-	v1.Use(middleware.AuthMiddleware(suite.cfg))
+	v1.Use(middleware.AuthMiddleware(suite.cfg, nil))
 	{
-		promos := v1.Group("/promos")
+		promo := v1.Group("/promo")
 		{
-			promos.GET("", suite.handler.GetPromoCodes)
-			promos.POST("/validate", suite.handler.ValidatePromoCode)
-			// promos.POST("/apply", suite.handler.ApplyPromoCode) // missing implementation
+			promo.GET("", suite.handler.GetPromoCodes)
+			promo.POST("/validate", suite.handler.ValidatePromoCode)
 		}
+		// promos.POST("/apply", suite.handler.ApplyPromoCode) // missing implementation
+	}
 
-		admin := v1.Group("/admin")
-		admin.Use(middleware.AdminMiddleware())
-		{
-			admin.POST("/promos", suite.handler.CreatePromoCode)
-			admin.PUT("/promos/:id", suite.handler.UpdatePromoCode)
-			admin.DELETE("/promos/:id", suite.handler.DeletePromoCode)
-			admin.GET("/promos/:id/usage", suite.handler.GetPromoUsageHistory)
-		}
+	adminGroup := v1.Group("/admin")
+	adminGroup.Use(middleware.AdminMiddleware())
+	{
+		adminGroup.POST("/promo", suite.handler.CreatePromoCode)
+		adminGroup.PUT("/promo/:id", suite.handler.UpdatePromoCode)
+		adminGroup.DELETE("/promo/:id", suite.handler.DeletePromoCode)
+		adminGroup.GET("/promo/:id/usage", suite.handler.GetPromoUsageHistory)
 	}
 }
 
@@ -134,11 +135,19 @@ func (suite *PromoTestSuite) TearDownSuite() {
 func (suite *PromoTestSuite) SetupTest() {
 	// Reset promo usage before each test
 	database.DB.Exec("DELETE FROM promo_usages")
-	database.DB.Model(&models.PromoCode{}).Where("id = ?", suite.promoCodeID).Update("used_count", 0)
+	now := time.Now()
+	database.DB.Model(&models.PromoCode{}).Where("id = ?", suite.promoCodeID).Updates(map[string]interface{}{
+		"description":      "Test 10% discount",
+		"discount_percent": 10,
+		"used_count":       0,
+		"is_active":        true,
+		"starts_at":        now.Add(-time.Hour),
+		"expires_at":       now.AddDate(0, 1, 0),
+	})
 }
 
 func (suite *PromoTestSuite) TestGetPromoCodes() {
-	req, _ := http.NewRequest("GET", "/api/v1/promos", nil)
+	req, _ := http.NewRequest("GET", "/api/v1/promo", nil)
 	req.Header.Set("Authorization", "Bearer "+suite.userToken)
 
 	w := httptest.NewRecorder()
@@ -147,7 +156,7 @@ func (suite *PromoTestSuite) TestGetPromoCodes() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	promos := response["promo_codes"].([]interface{})
 	assert.GreaterOrEqual(suite.T(), len(promos), 1)
@@ -160,7 +169,7 @@ func (suite *PromoTestSuite) TestValidatePromoCodeSuccess() {
 	}
 
 	body, _ := json.Marshal(payload)
-	req, _ := http.NewRequest("POST", "/api/v1/promos/validate", bytes.NewBuffer(body))
+	req, _ := http.NewRequest("POST", "/api/v1/promo/validate", bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+suite.userToken)
 
@@ -170,7 +179,7 @@ func (suite *PromoTestSuite) TestValidatePromoCodeSuccess() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	assert.Equal(suite.T(), true, response["valid"])
 	assert.NotNil(suite.T(), response["discount_amount"])
@@ -183,7 +192,7 @@ func (suite *PromoTestSuite) TestValidatePromoCodeInvalid() {
 	}
 
 	body, _ := json.Marshal(payload)
-	req, _ := http.NewRequest("POST", "/api/v1/promos/validate", bytes.NewBuffer(body))
+	req, _ := http.NewRequest("POST", "/api/v1/promo/validate", bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+suite.userToken)
 
@@ -212,7 +221,7 @@ func (suite *PromoTestSuite) TestValidatePromoCodeExpired() {
 	}
 
 	body, _ := json.Marshal(payload)
-	req, _ := http.NewRequest("POST", "/api/v1/promos/validate", bytes.NewBuffer(body))
+	req, _ := http.NewRequest("POST", "/api/v1/promo/validate", bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+suite.userToken)
 
@@ -242,7 +251,7 @@ func (suite *PromoTestSuite) TestCreatePromoCodeAsAdmin() {
 	}
 
 	body, _ := json.Marshal(payload)
-	req, _ := http.NewRequest("POST", "/api/v1/admin/promos", bytes.NewBuffer(body))
+	req, _ := http.NewRequest("POST", "/api/v1/admin/promo", bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+suite.adminToken)
 
@@ -265,7 +274,7 @@ func (suite *PromoTestSuite) TestCreatePromoCodeAsUser() {
 	}
 
 	body, _ := json.Marshal(payload)
-	req, _ := http.NewRequest("POST", "/api/v1/admin/promos", bytes.NewBuffer(body))
+	req, _ := http.NewRequest("POST", "/api/v1/admin/promo", bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+suite.userToken)
 
@@ -283,7 +292,7 @@ func (suite *PromoTestSuite) TestUpdatePromoCode() {
 	}
 
 	body, _ := json.Marshal(payload)
-	req, _ := http.NewRequest("PUT", "/api/v1/admin/promos/1", bytes.NewBuffer(body))
+	req, _ := http.NewRequest("PUT", fmt.Sprintf("/api/v1/admin/promo/%d", suite.promoCodeID), bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+suite.adminToken)
 
@@ -311,7 +320,7 @@ func (suite *PromoTestSuite) TestDeletePromoCode() {
 	}
 	database.DB.Create(&promoToDelete)
 
-	req, _ := http.NewRequest("DELETE", "/api/v1/admin/promos/"+string(rune(promoToDelete.ID)), nil)
+	req, _ := http.NewRequest("DELETE", fmt.Sprintf("/api/v1/admin/promo/%d", promoToDelete.ID), nil)
 	req.Header.Set("Authorization", "Bearer "+suite.adminToken)
 
 	w := httptest.NewRecorder()
@@ -337,7 +346,7 @@ func (suite *PromoTestSuite) TestGetPromoUsage() {
 		database.DB.Create(&usage)
 	}
 
-	req, _ := http.NewRequest("GET", "/api/v1/admin/promos/1/usage", nil)
+	req, _ := http.NewRequest("GET", fmt.Sprintf("/api/v1/admin/promo/%d/usage", suite.promoCodeID), nil)
 	req.Header.Set("Authorization", "Bearer "+suite.adminToken)
 
 	w := httptest.NewRecorder()
@@ -346,9 +355,9 @@ func (suite *PromoTestSuite) TestGetPromoUsage() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
-	usages := response["usages"].([]interface{})
+	usages := response["usage_history"].([]interface{})
 	assert.GreaterOrEqual(suite.T(), len(usages), 5)
 }
 

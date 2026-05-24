@@ -1,0 +1,195 @@
+{
+  "info": {
+    "name": "Photobooth API",
+    "_postman_id": "b15c62a3-3f26-4a39-b7f2-photobooth-api",
+    "description": "Complete API collection for the Photobooth backend. Use the included Photobooth Local environment. All credentials are dummy local/test values.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }] },
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('status is below 500', function () {",
+          "  pm.expect(pm.response.code).to.be.below(500);",
+          "});"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "System",
+      "item": [
+        { "name": "Health", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/health" } },
+        { "name": "Ready", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/ready" } },
+        { "name": "Metrics", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/metrics" } },
+        { "name": "Docs UI", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/docs" } },
+        { "name": "Swagger JSON", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/v1/docs/swagger.json" } }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Register",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const json = pm.response.json();", "if (json.access_token) pm.environment.set('access_token', json.access_token);", "if (json.refresh_token) pm.environment.set('refresh_token', json.refresh_token);", "if (json.user && json.user.id) pm.environment.set('user_id', json.user.id);"] } }],
+          "request": { "auth": { "type": "noauth" }, "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"name\": \"Postman User\",\n  \"email\": \"{{test_email}}\",\n  \"password\": \"{{test_password}}\",\n  \"phone\": \"+620000000009\"\n}" }, "url": "{{baseUrl}}/api/v1/auth/register" }
+        },
+        {
+          "name": "Login User",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const json = pm.response.json();", "if (json.access_token) pm.environment.set('access_token', json.access_token);", "if (json.refresh_token) pm.environment.set('refresh_token', json.refresh_token);", "if (json.user && json.user.id) pm.environment.set('user_id', json.user.id);"] } }],
+          "request": { "auth": { "type": "noauth" }, "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{test_email}}\",\n  \"password\": \"{{test_password}}\"\n}" }, "url": "{{baseUrl}}/api/v1/auth/login" }
+        },
+        {
+          "name": "Login Admin",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const json = pm.response.json();", "if (json.access_token) pm.environment.set('admin_access_token', json.access_token);", "if (json.user && json.user.id) pm.environment.set('admin_user_id', json.user.id);"] } }],
+          "request": { "auth": { "type": "noauth" }, "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{admin_email}}\",\n  \"password\": \"{{admin_password}}\"\n}" }, "url": "{{baseUrl}}/api/v1/auth/login" }
+        },
+        { "name": "Logout", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/auth/logout" } },
+        { "name": "Get Profile", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/profile" } },
+        { "name": "Update Profile", "request": { "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"name\": \"Postman User Updated\",\n  \"phone\": \"+620000000010\"\n}" }, "url": "{{baseUrl}}/api/v1/profile" } },
+        { "name": "Change Password", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"current_password\": \"{{test_password}}\",\n  \"new_password\": \"{{test_password}}\"\n}" }, "url": "{{baseUrl}}/api/v1/profile/change-password" } }
+      ]
+    },
+    {
+      "name": "Templates",
+      "item": [
+        { "name": "List Templates", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/v1/templates?category=&premium=&featured=&page=1&limit=15" } },
+        { "name": "Template Categories", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/v1/templates/categories" } },
+        { "name": "Get Template", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/v1/templates/{{template_id}}" } },
+        { "name": "Increment Template Usage", "request": { "auth": { "type": "noauth" }, "method": "POST", "url": "{{baseUrl}}/api/v1/templates/{{template_id}}/usage" } }
+      ]
+    },
+    {
+      "name": "Search",
+      "item": [
+        { "name": "Global Search", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/v1/search?q=classic" } },
+        { "name": "Search Templates", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/v1/search/templates?q=classic" } },
+        { "name": "Search Suggestions", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/v1/search/suggestions?q=cla" } },
+        { "name": "Popular Searches", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/v1/search/popular" } },
+        { "name": "Search Photos", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/search/photos?q=seed" } },
+        { "name": "Admin Search Users", "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{admin_access_token}}", "type": "string" }] }, "method": "GET", "url": "{{baseUrl}}/api/v1/admin/search/users?q=seed" } }
+      ]
+    },
+    {
+      "name": "Photos",
+      "item": [
+        { "name": "Upload Photo", "request": { "method": "POST", "header": [], "body": { "mode": "formdata", "formdata": [{ "key": "photo", "type": "file", "src": [] }, { "key": "template_id", "value": "{{template_id}}", "type": "text" }, { "key": "session_id", "value": "{{session_id}}", "type": "text" }] }, "url": "{{baseUrl}}/api/v1/photos" } },
+        { "name": "List Photos", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/photos?page=1&limit=15" } },
+        { "name": "Get Photo", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/photos/{{photo_id}}" } },
+        { "name": "Download Photo", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/photos/{{photo_id}}/download" } },
+        { "name": "Toggle Favorite", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/photos/{{photo_id}}/favorite" } },
+        { "name": "Create Photo Strip", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"photo_ids\": [{{photo_id}}],\n  \"template_id\": {{template_id}}\n}" }, "url": "{{baseUrl}}/api/v1/photos/strip" } },
+        { "name": "Upload Public Strip", "request": { "auth": { "type": "noauth" }, "method": "POST", "body": { "mode": "formdata", "formdata": [{ "key": "photo", "type": "file", "src": [] }, { "key": "template_id", "value": "{{template_id}}", "type": "text" }] }, "url": "{{baseUrl}}/api/v1/photos/strip-public" } },
+        { "name": "Delete Photo", "request": { "method": "DELETE", "url": "{{baseUrl}}/api/v1/photos/{{photo_id}}" } }
+      ]
+    },
+    {
+      "name": "Sessions",
+      "item": [
+        { "name": "Create Session", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"template_id\": {{template_id}},\n  \"event_name\": \"Postman Event\",\n  \"event_type\": \"corporate\",\n  \"location\": \"Jakarta\",\n  \"layout_count\": 1,\n  \"duration\": 2\n}" }, "url": "{{baseUrl}}/api/v1/sessions" } },
+        { "name": "List Sessions", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/sessions?page=1&limit=15" } },
+        { "name": "Get Session", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/sessions/{{session_id}}" } },
+        { "name": "Update Session", "request": { "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"event_name\": \"Postman Event Updated\",\n  \"status\": \"CAPTURING\"\n}" }, "url": "{{baseUrl}}/api/v1/sessions/{{session_id}}" } },
+        { "name": "End Session", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/sessions/{{session_id}}/end" } },
+        { "name": "Extend Session", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"hours\": 1\n}" }, "url": "{{baseUrl}}/api/v1/sessions/{{session_id}}/extend" } },
+        { "name": "Session Photos", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/sessions/{{session_id}}/photos" } },
+        { "name": "Delete Session", "request": { "method": "DELETE", "url": "{{baseUrl}}/api/v1/sessions/{{session_id}}" } }
+      ]
+    },
+    {
+      "name": "Orders and Payments",
+      "item": [
+        { "name": "Pricing Plans", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/v1/pricing" } },
+        { "name": "Create Subscription Order", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "postman-subscription-{{$timestamp}}" }], "body": { "mode": "raw", "raw": "{\n  \"plan\": \"basic\",\n  \"billing_period\": \"monthly\",\n  \"payment_method\": \"qris\"\n}" }, "url": "{{baseUrl}}/api/v1/orders/subscription" } },
+        { "name": "List Orders", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/orders" } },
+        { "name": "Get Order", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/orders/{{order_id}}" } },
+        { "name": "Cancel Order", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/orders/{{order_id}}/cancel" } },
+        { "name": "Create QRIS Payment", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "postman-qris-{{$timestamp}}" }], "body": { "mode": "raw", "raw": "{\n  \"plan\": \"basic\",\n  \"billing_period\": \"monthly\"\n}" }, "url": "{{baseUrl}}/api/v1/payment/qris/create" } },
+        { "name": "Get QRIS Payment", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/payment/qris/{{order_id}}" } },
+        { "name": "Check QRIS Status", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/payment/qris/{{order_id}}/status" } },
+        { "name": "Cancel QRIS Payment", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/payment/qris/{{order_id}}/cancel" } },
+        { "name": "Stripe Webhook", "request": { "auth": { "type": "noauth" }, "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"type\": \"payment_intent.succeeded\"\n}" }, "url": "{{baseUrl}}/api/v1/webhooks/stripe" } },
+        { "name": "Midtrans Webhook", "request": { "auth": { "type": "noauth" }, "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"order_id\": \"SEED-ORDER-0001\",\n  \"transaction_status\": \"settlement\"\n}" }, "url": "{{baseUrl}}/api/v1/webhooks/midtrans" } },
+        { "name": "GoPay Webhook", "request": { "auth": { "type": "noauth" }, "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"transaction_id\": \"SEED-GOPAY-0001\",\n  \"order_number\": \"SEED-ORDER-0001\",\n  \"amount\": 54390,\n  \"status\": \"success\",\n  \"signature\": \"replace-with-valid-signature\"\n}" }, "url": "{{baseUrl}}/api/v1/webhooks/gopay" } }
+      ]
+    },
+    {
+      "name": "Promo",
+      "item": [
+        { "name": "Validate Promo", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"code\": \"{{promo_code}}\",\n  \"amount\": 100000,\n  \"plan\": \"basic\"\n}" }, "url": "{{baseUrl}}/api/v1/promo/validate" } },
+        { "name": "Admin List Promo Codes", "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{admin_access_token}}", "type": "string" }] }, "method": "GET", "url": "{{baseUrl}}/api/v1/admin/promo?page=1&limit=15" } },
+        { "name": "Admin Create Promo Code", "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{admin_access_token}}", "type": "string" }] }, "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"code\": \"POSTMAN15\",\n  \"description\": \"Postman test discount\",\n  \"type\": \"percentage\",\n  \"discount_percent\": 15,\n  \"max_discount\": 100000,\n  \"min_purchase\": 50000,\n  \"max_uses\": 50,\n  \"max_uses_per_user\": 1,\n  \"starts_at\": \"2026-01-01T00:00:00Z\",\n  \"expires_at\": \"2027-01-01T00:00:00Z\",\n  \"is_active\": true\n}" }, "url": "{{baseUrl}}/api/v1/admin/promo" } },
+        { "name": "Admin Get Promo Code", "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{admin_access_token}}", "type": "string" }] }, "method": "GET", "url": "{{baseUrl}}/api/v1/admin/promo/{{promo_id}}" } },
+        { "name": "Admin Update Promo Code", "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{admin_access_token}}", "type": "string" }] }, "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"description\": \"Updated from Postman\",\n  \"is_active\": true\n}" }, "url": "{{baseUrl}}/api/v1/admin/promo/{{promo_id}}" } },
+        { "name": "Admin Promo Usage", "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{admin_access_token}}", "type": "string" }] }, "method": "GET", "url": "{{baseUrl}}/api/v1/admin/promo/{{promo_id}}/usage" } },
+        { "name": "Admin Toggle Promo", "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{admin_access_token}}", "type": "string" }] }, "method": "POST", "url": "{{baseUrl}}/api/v1/admin/promo/{{promo_id}}/toggle" } },
+        { "name": "Admin Delete Promo Code", "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{admin_access_token}}", "type": "string" }] }, "method": "DELETE", "url": "{{baseUrl}}/api/v1/admin/promo/{{promo_id}}" } }
+      ]
+    },
+    {
+      "name": "2FA",
+      "item": [
+        { "name": "Setup 2FA", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/2fa/setup" } },
+        { "name": "Verify Enable 2FA", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"code\": \"123456\"\n}" }, "url": "{{baseUrl}}/api/v1/2fa/verify-enable" } },
+        { "name": "Disable 2FA", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"password\": \"{{test_password}}\",\n  \"code\": \"123456\"\n}" }, "url": "{{baseUrl}}/api/v1/2fa/disable" } },
+        { "name": "Verify 2FA", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"code\": \"123456\"\n}" }, "url": "{{baseUrl}}/api/v1/2fa/verify" } },
+        { "name": "2FA Status", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/2fa/status" } },
+        { "name": "Regenerate Backup Codes", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/2fa/backup-codes/regenerate" } }
+      ]
+    },
+    {
+      "name": "Admin",
+      "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{admin_access_token}}", "type": "string" }] },
+      "item": [
+        { "name": "Dashboard Stats", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/dashboard/stats" } },
+        { "name": "System Health", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/health" } },
+        { "name": "List Users", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/users?page=1&limit=15" } },
+        { "name": "Export Users", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/users/export" } },
+        { "name": "Get User", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/users/{{user_id}}" } },
+        { "name": "Update User Status", "request": { "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"is_active\": true\n}" }, "url": "{{baseUrl}}/api/v1/admin/users/{{user_id}}/status" } },
+        { "name": "Delete User", "request": { "method": "DELETE", "url": "{{baseUrl}}/api/v1/admin/users/{{user_id}}" } },
+        { "name": "Revenue Report", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/reports/revenue?period=month" } },
+        { "name": "User Growth", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/analytics/growth" } },
+        { "name": "Template Analytics", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/analytics/templates" } },
+        { "name": "Connected WS Clients", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/ws/clients" } },
+        { "name": "Broadcast WS Message", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"type\": \"notice\",\n  \"message\": \"Hello from Postman\"\n}" }, "url": "{{baseUrl}}/api/v1/admin/ws/broadcast" } },
+        { "name": "Send WS Message To User", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"type\": \"notice\",\n  \"message\": \"Hello user\"\n}" }, "url": "{{baseUrl}}/api/v1/admin/ws/users/{{user_id}}" } }
+      ]
+    },
+    {
+      "name": "Admin Templates",
+      "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{admin_access_token}}", "type": "string" }] },
+      "item": [
+        { "name": "List Admin Templates", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/templates?page=1&limit=15" } },
+        { "name": "Create Admin Template", "request": { "method": "POST", "body": { "mode": "formdata", "formdata": [{ "key": "name", "value": "Postman Template", "type": "text" }, { "key": "slug", "value": "postman-template", "type": "text" }, { "key": "category", "value": "classic", "type": "text" }, { "key": "layout_type", "value": "single", "type": "text" }, { "key": "photo_count", "value": "1", "type": "text" }, { "key": "orientation", "value": "portrait", "type": "text" }] }, "url": "{{baseUrl}}/api/v1/admin/templates" } },
+        { "name": "Update Admin Template", "request": { "method": "PUT", "body": { "mode": "formdata", "formdata": [{ "key": "name", "value": "Postman Template Updated", "type": "text" }] }, "url": "{{baseUrl}}/api/v1/admin/templates/{{template_id}}" } },
+        { "name": "Toggle Template Status", "request": { "method": "PATCH", "url": "{{baseUrl}}/api/v1/admin/templates/{{template_id}}/status" } },
+        { "name": "Toggle Template Featured", "request": { "method": "PATCH", "url": "{{baseUrl}}/api/v1/admin/templates/{{template_id}}/featured" } },
+        { "name": "Duplicate Template", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/admin/templates/{{template_id}}/duplicate" } },
+        { "name": "Admin Template Analytics", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/templates/analytics" } },
+        { "name": "Delete Admin Template", "request": { "method": "DELETE", "url": "{{baseUrl}}/api/v1/admin/templates/{{template_id}}" } }
+      ]
+    },
+    {
+      "name": "Audit",
+      "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{admin_access_token}}", "type": "string" }] },
+      "item": [
+        { "name": "Audit Logs", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/audit/logs?page=1&limit=15" } },
+        { "name": "User Audit Trail", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/audit/users/{{user_id}}" } },
+        { "name": "Resource Audit Trail", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/audit/resources/user/{{user_id}}" } },
+        { "name": "Audit Stats", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/audit/stats" } },
+        { "name": "Export Audit Logs", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/audit/export" } }
+      ]
+    },
+    {
+      "name": "WebSocket",
+      "item": [
+        { "name": "WebSocket Endpoint", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/v1/ws" } }
+      ]
+    }
+  ]
+}

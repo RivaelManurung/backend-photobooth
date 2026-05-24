@@ -4,6 +4,8 @@ import (
 	"backendphotobooth/database"
 	"backendphotobooth/middleware"
 	"backendphotobooth/models"
+	"backendphotobooth/utils"
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -19,7 +21,7 @@ func NewSearchHandler() *SearchHandler {
 func (h *SearchHandler) GlobalSearch(c *gin.Context) {
 	query := c.Query("q")
 	if query == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Search query is required"})
+		utils.BadRequest(c, "Search query is required")
 		return
 	}
 
@@ -29,7 +31,7 @@ func (h *SearchHandler) GlobalSearch(c *gin.Context) {
 
 	// Search templates
 	var templates []models.Template
-	database.DB.Where("name ILIKE ? OR description ILIKE ? OR tags ILIKE ?", 
+	database.DB.Where("name ILIKE ? OR description ILIKE ? OR tags ILIKE ?",
 		"%"+query+"%", "%"+query+"%", "%"+query+"%").
 		Where("is_active = ?", true).
 		Limit(10).
@@ -39,7 +41,7 @@ func (h *SearchHandler) GlobalSearch(c *gin.Context) {
 	// Search photos (if authenticated)
 	if user != nil {
 		var photos []models.Photo
-		database.DB.Where("user_id = ? AND (title ILIKE ? OR description ILIKE ? OR tags ILIKE ?)", 
+		database.DB.Where("user_id = ? AND (title ILIKE ? OR description ILIKE ? OR tags ILIKE ?)",
 			user.ID, "%"+query+"%", "%"+query+"%", "%"+query+"%").
 			Limit(10).
 			Find(&photos)
@@ -61,7 +63,7 @@ func (h *SearchHandler) SearchTemplates(c *gin.Context) {
 
 	// Text search
 	if query != "" {
-		dbQuery = dbQuery.Where("name ILIKE ? OR description ILIKE ? OR tags ILIKE ?", 
+		dbQuery = dbQuery.Where("name ILIKE ? OR description ILIKE ? OR tags ILIKE ?",
 			"%"+query+"%", "%"+query+"%", "%"+query+"%")
 	}
 
@@ -76,12 +78,18 @@ func (h *SearchHandler) SearchTemplates(c *gin.Context) {
 	}
 
 	// Sorting
-	orderClause := sortBy + " " + order
-	dbQuery = dbQuery.Order(orderClause)
+	allowedSortFields := map[string]bool{"usage_count": true, "rating": true, "created_at": true}
+	if !allowedSortFields[sortBy] {
+		sortBy = "usage_count"
+	}
+	if order != "asc" && order != "desc" {
+		order = "desc"
+	}
+	dbQuery = dbQuery.Order(fmt.Sprintf("%s %s", sortBy, order))
 
 	var templates []models.Template
 	if err := dbQuery.Find(&templates).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Search failed"})
+		utils.InternalError(c, "Search failed", err)
 		return
 	}
 
@@ -96,7 +104,7 @@ func (h *SearchHandler) SearchTemplates(c *gin.Context) {
 func (h *SearchHandler) SearchPhotos(c *gin.Context) {
 	user, err := middleware.GetCurrentUser(c)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		utils.Unauthorized(c, "Unauthorized")
 		return
 	}
 
@@ -112,7 +120,7 @@ func (h *SearchHandler) SearchPhotos(c *gin.Context) {
 
 	// Text search
 	if query != "" {
-		dbQuery = dbQuery.Where("title ILIKE ? OR description ILIKE ? OR tags ILIKE ?", 
+		dbQuery = dbQuery.Where("title ILIKE ? OR description ILIKE ? OR tags ILIKE ?",
 			"%"+query+"%", "%"+query+"%", "%"+query+"%")
 	}
 
@@ -135,12 +143,17 @@ func (h *SearchHandler) SearchPhotos(c *gin.Context) {
 	}
 
 	// Sorting
-	orderClause := sortBy + " " + order
-	dbQuery = dbQuery.Order(orderClause)
+	if sortBy != "created_at" && sortBy != "id" {
+		sortBy = "created_at"
+	}
+	if order != "asc" && order != "desc" {
+		order = "desc"
+	}
+	dbQuery = dbQuery.Order(fmt.Sprintf("%s %s", sortBy, order))
 
 	var photos []models.Photo
 	if err := dbQuery.Preload("Template").Find(&photos).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Search failed"})
+		utils.InternalError(c, "Search failed", err)
 		return
 	}
 
@@ -177,12 +190,17 @@ func (h *SearchHandler) SearchUsers(c *gin.Context) {
 	}
 
 	// Sorting
-	orderClause := sortBy + " " + order
-	dbQuery = dbQuery.Order(orderClause)
+	if sortBy != "created_at" && sortBy != "name" && sortBy != "email" {
+		sortBy = "created_at"
+	}
+	if order != "asc" && order != "desc" {
+		order = "desc"
+	}
+	dbQuery = dbQuery.Order(fmt.Sprintf("%s %s", sortBy, order))
 
 	var users []models.User
 	if err := dbQuery.Find(&users).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Search failed"})
+		utils.InternalError(c, "Search failed", err)
 		return
 	}
 
@@ -209,7 +227,7 @@ func (h *SearchHandler) GetSearchSuggestions(c *gin.Context) {
 		Where("name ILIKE ? AND is_active = ?", "%"+query+"%", true).
 		Limit(5).
 		Find(&templates)
-	
+
 	for _, t := range templates {
 		suggestions = append(suggestions, t.Name)
 	}
@@ -220,7 +238,7 @@ func (h *SearchHandler) GetSearchSuggestions(c *gin.Context) {
 		Distinct("category").
 		Where("category ILIKE ? AND is_active = ?", "%"+query+"%", true).
 		Pluck("category", &categories)
-	
+
 	suggestions = append(suggestions, categories...)
 
 	c.JSON(http.StatusOK, gin.H{"suggestions": suggestions})

@@ -4,12 +4,14 @@ import (
 	"backendphotobooth/config"
 	"backendphotobooth/database"
 	"backendphotobooth/models"
-	"net/http"
+	"backendphotobooth/services"
+	"backendphotobooth/utils"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 )
 
 type Claims struct {
@@ -20,11 +22,11 @@ type Claims struct {
 }
 
 // AuthMiddleware validates JWT token
-func AuthMiddleware(cfg *config.Config) gin.HandlerFunc {
+func AuthMiddleware(cfg *config.Config, redis *services.RedisService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Authorization header required"})
+			utils.Unauthorized(c, "Authorization header required")
 			c.Abort()
 			return
 		}
@@ -32,27 +34,37 @@ func AuthMiddleware(cfg *config.Config) gin.HandlerFunc {
 		// Extract token from "Bearer <token>"
 		parts := strings.Split(authHeader, " ")
 		if len(parts) != 2 || parts[0] != "Bearer" {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid authorization format"})
+			utils.Unauthorized(c, "Invalid authorization format")
 			c.Abort()
 			return
 		}
 
 		tokenString := parts[1]
 
+		// Check if token is blacklisted in Redis
+		if redis != nil {
+			isBlacklisted, _ := redis.Client().Exists(c, "blacklist:"+tokenString).Result()
+			if isBlacklisted > 0 {
+				utils.Unauthorized(c, "Token has been revoked")
+				c.Abort()
+				return
+			}
+		}
+
 		// Parse and validate token
 		token, err := jwt.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (interface{}, error) {
 			return []byte(cfg.JWT.Secret), nil
-		})
+		}, jwt.WithIssuer("photobooth-backend"), jwt.WithAudience("photobooth-client"))
 
 		if err != nil || !token.Valid {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
+			utils.Unauthorized(c, "Invalid or expired token")
 			c.Abort()
 			return
 		}
 
 		claims, ok := token.Claims.(*Claims)
 		if !ok {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token claims"})
+			utils.Unauthorized(c, "Invalid token claims")
 			c.Abort()
 			return
 		}
@@ -60,13 +72,13 @@ func AuthMiddleware(cfg *config.Config) gin.HandlerFunc {
 		// Get user from database
 		var user models.User
 		if err := database.DB.First(&user, claims.UserID).Error; err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "User not found"})
+			utils.Unauthorized(c, "User not found")
 			c.Abort()
 			return
 		}
 
 		if !user.IsActive {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Account is deactivated"})
+			utils.Forbidden(c, "Account is deactivated")
 			c.Abort()
 			return
 		}
@@ -81,7 +93,7 @@ func AuthMiddleware(cfg *config.Config) gin.HandlerFunc {
 }
 
 // OptionalAuthMiddleware validates JWT token but doesn't require it
-func OptionalAuthMiddleware(cfg *config.Config) gin.HandlerFunc {
+func OptionalAuthMiddleware(cfg *config.Config, redis *services.RedisService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
@@ -96,9 +108,19 @@ func OptionalAuthMiddleware(cfg *config.Config) gin.HandlerFunc {
 		}
 
 		tokenString := parts[1]
+
+		// Check if token is blacklisted in Redis
+		if redis != nil {
+			isBlacklisted, _ := redis.Client().Exists(c, "blacklist:"+tokenString).Result()
+			if isBlacklisted > 0 {
+				c.Next()
+				return
+			}
+		}
+
 		token, err := jwt.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (interface{}, error) {
 			return []byte(cfg.JWT.Secret), nil
-		})
+		}, jwt.WithIssuer("photobooth-backend"), jwt.WithAudience("photobooth-client"))
 
 		if err == nil && token.Valid {
 			if claims, ok := token.Claims.(*Claims); ok {
@@ -119,7 +141,7 @@ func AdminMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		role, exists := c.Get("user_role")
 		if !exists || role != "admin" {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Admin access required"})
+			utils.Forbidden(c, "Admin access required")
 			c.Abort()
 			return
 		}
@@ -137,6 +159,9 @@ func GenerateToken(user *models.User, cfg *config.Config) (string, error) {
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(cfg.JWT.AccessExpiration)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 			NotBefore: jwt.NewNumericDate(time.Now()),
+			Issuer:    "photobooth-backend",
+			Audience:  []string{"photobooth-client"},
+			ID:        uuid.NewString(),
 		},
 	}
 
@@ -153,6 +178,9 @@ func GenerateRefreshToken(user *models.User, cfg *config.Config) (string, error)
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(cfg.JWT.RefreshExpiration)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			Issuer:    "photobooth-backend",
+			Audience:  []string{"photobooth-client"},
+			ID:        uuid.NewString(),
 		},
 	}
 

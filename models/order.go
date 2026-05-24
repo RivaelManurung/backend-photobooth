@@ -9,12 +9,14 @@ import (
 )
 
 const (
-	OrderStatusPending   = "PENDING"
-	OrderStatusPaid      = "PAID"
-	OrderStatusFailed    = "FAILED"
-	OrderStatusExpired   = "EXPIRED"
-	OrderStatusCancelled = "CANCELLED"
-	OrderStatusRefunded  = "REFUNDED"
+	OrderStatusPending          = "PENDING"
+	OrderStatusPaymentInitiated = "PAYMENT_INITIATED"
+	OrderStatusWaitingPayment   = "WAITING_PAYMENT"
+	OrderStatusPaid             = "PAID"
+	OrderStatusFailed           = "FAILED"
+	OrderStatusExpired          = "EXPIRED"
+	OrderStatusCancelled        = "CANCELLED"
+	OrderStatusRefunded         = "REFUNDED"
 )
 
 const (
@@ -24,7 +26,7 @@ const (
 
 type Order struct {
 	ID        uint           `gorm:"primarykey" json:"id"`
-	CreatedAt time.Time      `json:"created_at"`
+	CreatedAt time.Time      `gorm:"index:idx_orders_user_status_created" json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 
@@ -32,13 +34,13 @@ type Order struct {
 	SessionID *string `gorm:"index" json:"session_id,omitempty"` // Optional link to a photobooth session
 
 	// User
-	UserID uint `gorm:"not null;index" json:"user_id"`
+	UserID uint `gorm:"not null;index;index:idx_orders_user_status_created" json:"user_id"`
 	User   User `gorm:"foreignKey:UserID" json:"user,omitempty"`
 
 	// Order Details
 	OrderNumber string `gorm:"uniqueIndex;not null" json:"order_number"`
-	Type        string `gorm:"not null" json:"type"`            // subscription, credits, print, photobooth_session
-	Status      string `gorm:"default:'PENDING'" json:"status"` // PENDING, PAID, FAILED, REFUNDED, CANCELLED, EXPIRED
+	Type        string `gorm:"not null" json:"type"`                                                 // subscription, credits, print, photobooth_session
+	Status      string `gorm:"default:'PENDING';index:idx_orders_user_status_created" json:"status"` // PENDING, PAID, FAILED, REFUNDED, CANCELLED, EXPIRED
 
 	// Pricing
 	Amount      float64 `gorm:"not null" json:"amount"`

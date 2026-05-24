@@ -25,14 +25,14 @@ type User struct {
 	ResetTokenExpiry  *time.Time     `json:"-"`
 	LastLoginAt       *time.Time     `json:"last_login_at"`
 	IsActive          bool           `gorm:"default:true" json:"is_active"`
-	
+
 	// Subscription
-	SubscriptionPlan  string         `gorm:"default:'free'" json:"subscription_plan"` // free, basic, premium
-	SubscriptionEnd   *time.Time     `json:"subscription_end"`
-	
+	SubscriptionPlan string     `gorm:"default:'free'" json:"subscription_plan"` // free, basic, premium
+	SubscriptionEnd  *time.Time `json:"subscription_end"`
+
 	// Relations
-	Photos            []Photo        `gorm:"foreignKey:UserID" json:"photos,omitempty"`
-	Orders            []Order        `gorm:"foreignKey:UserID" json:"orders,omitempty"`
+	Photos []Photo `gorm:"foreignKey:UserID" json:"photos,omitempty"`
+	Orders []Order `gorm:"foreignKey:UserID" json:"orders,omitempty"`
 }
 
 // HashPassword hashes the user password
@@ -81,25 +81,25 @@ func (u *User) IsSubscriptionActive() bool {
 func (u *User) GetSubscriptionLimits() map[string]int {
 	limits := map[string]map[string]int{
 		"free": {
-			"photos_per_month":    10,
-			"templates_access":    3,
-			"storage_mb":          100,
-			"watermark":           1, // has watermark
+			"photos_per_month": 10,
+			"templates_access": 3,
+			"storage_mb":       100,
+			"watermark":        1, // has watermark
 		},
 		"basic": {
-			"photos_per_month":    50,
-			"templates_access":    10,
-			"storage_mb":          500,
-			"watermark":           0, // no watermark
+			"photos_per_month": 50,
+			"templates_access": 10,
+			"storage_mb":       500,
+			"watermark":        0, // no watermark
 		},
 		"premium": {
-			"photos_per_month":    -1, // unlimited
-			"templates_access":    -1, // all templates
-			"storage_mb":          5000,
-			"watermark":           0,
+			"photos_per_month": -1, // unlimited
+			"templates_access": -1, // all templates
+			"storage_mb":       5000,
+			"watermark":        0,
 		},
 	}
-	
+
 	if plan, exists := limits[u.SubscriptionPlan]; exists {
 		return plan
 	}

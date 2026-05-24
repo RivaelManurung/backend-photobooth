@@ -28,9 +28,9 @@ func (suite *TemplateTestSuite) SetupSuite() {
 	// Setup test database
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	assert.NoError(suite.T(), err)
-	
+
 	database.DB = db
-	database.AutoMigrate()
+	assert.NoError(suite.T(), database.AutoMigrate())
 
 	// Setup handler
 	storageService := &services.StorageService{}
@@ -39,7 +39,7 @@ func (suite *TemplateTestSuite) SetupSuite() {
 	// Setup router
 	gin.SetMode(gin.TestMode)
 	suite.router = gin.New()
-	
+
 	templates := suite.router.Group("/templates")
 	{
 		templates.GET("", suite.handler.GetTemplates)
@@ -56,7 +56,7 @@ func (suite *TemplateTestSuite) TearDownSuite() {
 func (suite *TemplateTestSuite) SetupTest() {
 	// Clean and seed templates
 	database.DB.Exec("DELETE FROM templates")
-	
+
 	templates := []models.Template{
 		{
 			Name:            "Classic White",
@@ -75,7 +75,7 @@ func (suite *TemplateTestSuite) SetupTest() {
 			IsPremium:       true,
 		},
 	}
-	
+
 	for _, t := range templates {
 		database.DB.Create(&t)
 	}
@@ -89,7 +89,7 @@ func (suite *TemplateTestSuite) TestGetTemplates() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	templates := response["templates"].([]interface{})
 	assert.GreaterOrEqual(suite.T(), len(templates), 1)
@@ -103,7 +103,7 @@ func (suite *TemplateTestSuite) TestGetTemplatesByCategory() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	templates := response["templates"].([]interface{})
 	assert.GreaterOrEqual(suite.T(), len(templates), 1)
@@ -129,7 +129,7 @@ func (suite *TemplateTestSuite) TestGetTemplateCategories() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &response)
+	_ = json.Unmarshal(w.Body.Bytes(), &response)
 
 	categories := response["categories"].([]interface{})
 	assert.GreaterOrEqual(suite.T(), len(categories), 1)

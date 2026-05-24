@@ -1,76 +1,50 @@
 package middleware
 
 import (
+	"backendphotobooth/services"
+	"backendphotobooth/utils"
+	"context"
+	"fmt"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
-type visitor struct {
-	lastSeen time.Time
-	count    int
-}
-
-var (
-	visitors = make(map[string]*visitor)
-	mu       sync.RWMutex
-)
-
-// RateLimitMiddleware limits requests per IP
-func RateLimitMiddleware(requestsPerMinute int) gin.HandlerFunc {
-	// Cleanup old visitors every minute
-	go func() {
-		for {
-			time.Sleep(time.Minute)
-			mu.Lock()
-			for ip, v := range visitors {
-				if time.Since(v.lastSeen) > time.Minute {
-					delete(visitors, ip)
-				}
-			}
-			mu.Unlock()
-		}
-	}()
-
+// RedisRateLimitMiddleware limits requests per IP using Redis
+func RedisRateLimitMiddleware(redis *services.RedisService, limit int, window time.Duration, keyPrefix string) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if redis == nil {
+			c.Next()
+			return
+		}
+
 		ip := c.ClientIP()
+		key := fmt.Sprintf("ratelimit:%s:%s", keyPrefix, ip)
+		ctx := context.Background()
 
-		mu.Lock()
-		v, exists := visitors[ip]
-		if !exists {
-			visitors[ip] = &visitor{
-				lastSeen: time.Now(),
-				count:    1,
-			}
-			mu.Unlock()
+		count, err := redis.Client().Incr(ctx, key).Result()
+		if err != nil {
+			utils.Logger.Error("Rate limit Redis error", zap.Error(err))
 			c.Next()
 			return
 		}
 
-		// Reset count if more than a minute has passed
-		if time.Since(v.lastSeen) > time.Minute {
-			v.count = 1
-			v.lastSeen = time.Now()
-			mu.Unlock()
-			c.Next()
-			return
+		if count == 1 {
+			redis.Client().Expire(ctx, key, window)
 		}
 
-		// Check rate limit
-		if v.count >= requestsPerMinute {
-			mu.Unlock()
-			c.JSON(http.StatusTooManyRequests, gin.H{
-				"error": "Rate limit exceeded. Please try again later.",
+		if count > int64(limit) {
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+				"success": false,
+				"error": gin.H{
+					"code":    "RATE_LIMIT_EXCEEDED",
+					"message": "Too many requests. Please try again later.",
+				},
 			})
-			c.Abort()
 			return
 		}
-
-		v.count++
-		v.lastSeen = time.Now()
-		mu.Unlock()
 
 		c.Next()
 	}
