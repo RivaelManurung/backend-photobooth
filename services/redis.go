@@ -12,7 +12,6 @@ import (
 
 type RedisService struct {
 	client *redis.Client
-	ctx    context.Context
 }
 
 func NewRedisService(cfg *config.Config) (*RedisService, error) {
@@ -26,10 +25,8 @@ func NewRedisService(cfg *config.Config) (*RedisService, error) {
 		DB:       cfg.Redis.DB,
 	})
 
-	ctx := context.Background()
-
 	// Test connection
-	if err := client.Ping(ctx).Err(); err != nil {
+	if err := client.Ping(context.Background()).Err(); err != nil {
 		return nil, fmt.Errorf("redis connection failed: %w", err)
 	}
 
@@ -37,7 +34,6 @@ func NewRedisService(cfg *config.Config) (*RedisService, error) {
 
 	return &RedisService{
 		client: client,
-		ctx:    ctx,
 	}, nil
 }
 
@@ -57,18 +53,18 @@ func (r *RedisService) Ping(ctx context.Context) error {
 }
 
 // Set stores a value with expiration
-func (r *RedisService) Set(key string, value interface{}, expiration time.Duration) error {
+func (r *RedisService) Set(ctx context.Context, key string, value interface{}, expiration time.Duration) error {
 	jsonValue, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
 
-	return r.client.Set(r.ctx, key, jsonValue, expiration).Err()
+	return r.client.Set(ctx, key, jsonValue, expiration).Err()
 }
 
 // Get retrieves a value
-func (r *RedisService) Get(key string, dest interface{}) error {
-	val, err := r.client.Get(r.ctx, key).Result()
+func (r *RedisService) Get(ctx context.Context, key string, dest interface{}) error {
+	val, err := r.client.Get(ctx, key).Result()
 	if err != nil {
 		return err
 	}
@@ -77,31 +73,31 @@ func (r *RedisService) Get(key string, dest interface{}) error {
 }
 
 // Delete removes a key
-func (r *RedisService) Delete(key string) error {
-	return r.client.Del(r.ctx, key).Err()
+func (r *RedisService) Delete(ctx context.Context, key string) error {
+	return r.client.Del(ctx, key).Err()
 }
 
 // Exists checks if key exists
-func (r *RedisService) Exists(key string) bool {
-	result, err := r.client.Exists(r.ctx, key).Result()
+func (r *RedisService) Exists(ctx context.Context, key string) bool {
+	result, err := r.client.Exists(ctx, key).Result()
 	return err == nil && result > 0
 }
 
 // Increment increments a counter
-func (r *RedisService) Increment(key string) (int64, error) {
+func (r *RedisService) Increment(ctx context.Context, key string) (int64, error) {
 	if r == nil || r.client == nil {
 		return 0, fmt.Errorf("redis is not configured")
 	}
 	if key == "" {
 		return 0, fmt.Errorf("key is required")
 	}
-	return r.client.Incr(r.ctx, key).Result()
+	return r.client.Incr(ctx, key).Result()
 }
 
 // IncrementWithExpire atomically increments a counter and ensures an expiration is set.
 // It uses PTTL to detect keys that lack a TTL (e.g. because an earlier EXPIRE failed)
 // and sets one regardless of the current counter value, preventing permanent keys.
-func (r *RedisService) IncrementWithExpire(key string, expiration time.Duration) (int64, error) {
+func (r *RedisService) IncrementWithExpire(ctx context.Context, key string, expiration time.Duration) (int64, error) {
 	if r == nil || r.client == nil {
 		return 0, fmt.Errorf("redis is not configured")
 	}
@@ -120,7 +116,7 @@ func (r *RedisService) IncrementWithExpire(key string, expiration time.Duration)
 		end
 		return current
 	`
-	result, err := r.client.Eval(r.ctx, luaScript, []string{key}, expiration.Milliseconds()).Result()
+	result, err := r.client.Eval(ctx, luaScript, []string{key}, expiration.Milliseconds()).Result()
 	if err != nil {
 		return 0, fmt.Errorf("redis increment with expire failed: %w", err)
 	}
@@ -133,25 +129,25 @@ func (r *RedisService) IncrementWithExpire(key string, expiration time.Duration)
 }
 
 // Decrement decrements a counter
-func (r *RedisService) Decrement(key string) (int64, error) {
+func (r *RedisService) Decrement(ctx context.Context, key string) (int64, error) {
 	if r == nil || r.client == nil {
 		return 0, fmt.Errorf("redis is not configured")
 	}
 	if key == "" {
 		return 0, fmt.Errorf("key is required")
 	}
-	return r.client.Decr(r.ctx, key).Result()
+	return r.client.Decr(ctx, key).Result()
 }
 
 // SetWithTTL sets a value with TTL in seconds
-func (r *RedisService) SetWithTTL(key string, value interface{}, ttlSeconds int) error {
-	return r.Set(key, value, time.Duration(ttlSeconds)*time.Second)
+func (r *RedisService) SetWithTTL(ctx context.Context, key string, value interface{}, ttlSeconds int) error {
+	return r.Set(ctx, key, value, time.Duration(ttlSeconds)*time.Second)
 }
 
 // GetOrSet gets value or sets it if not exists
-func (r *RedisService) GetOrSet(key string, dest interface{}, setter func() (interface{}, error), expiration time.Duration) error {
+func (r *RedisService) GetOrSet(ctx context.Context, key string, dest interface{}, setter func() (interface{}, error), expiration time.Duration) error {
 	// Try to get from cache
-	err := r.Get(key, dest)
+	err := r.Get(ctx, key, dest)
 	if err == nil {
 		return nil // Cache hit
 	}
@@ -163,7 +159,7 @@ func (r *RedisService) GetOrSet(key string, dest interface{}, setter func() (int
 	}
 
 	// Store in cache
-	if err := r.Set(key, value, expiration); err != nil {
+	if err := r.Set(ctx, key, value, expiration); err != nil {
 		return err
 	}
 
@@ -173,10 +169,10 @@ func (r *RedisService) GetOrSet(key string, dest interface{}, setter func() (int
 }
 
 // InvalidatePattern deletes all keys matching pattern
-func (r *RedisService) InvalidatePattern(pattern string) error {
-	iter := r.client.Scan(r.ctx, 0, pattern, 0).Iterator()
-	for iter.Next(r.ctx) {
-		if err := r.client.Del(r.ctx, iter.Val()).Err(); err != nil {
+func (r *RedisService) InvalidatePattern(ctx context.Context, pattern string) error {
+	iter := r.client.Scan(ctx, 0, pattern, 0).Iterator()
+	for iter.Next(ctx) {
+		if err := r.client.Del(ctx, iter.Val()).Err(); err != nil {
 			return err
 		}
 	}
@@ -184,18 +180,18 @@ func (r *RedisService) InvalidatePattern(pattern string) error {
 }
 
 // SetHash stores a hash
-func (r *RedisService) SetHash(key string, field string, value interface{}) error {
+func (r *RedisService) SetHash(ctx context.Context, key string, field string, value interface{}) error {
 	jsonValue, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
 
-	return r.client.HSet(r.ctx, key, field, jsonValue).Err()
+	return r.client.HSet(ctx, key, field, jsonValue).Err()
 }
 
 // GetHash retrieves a hash field
-func (r *RedisService) GetHash(key string, field string, dest interface{}) error {
-	val, err := r.client.HGet(r.ctx, key, field).Result()
+func (r *RedisService) GetHash(ctx context.Context, key string, field string, dest interface{}) error {
+	val, err := r.client.HGet(ctx, key, field).Result()
 	if err != nil {
 		return err
 	}
@@ -204,47 +200,47 @@ func (r *RedisService) GetHash(key string, field string, dest interface{}) error
 }
 
 // GetAllHash retrieves all hash fields
-func (r *RedisService) GetAllHash(key string) (map[string]string, error) {
-	return r.client.HGetAll(r.ctx, key).Result()
+func (r *RedisService) GetAllHash(ctx context.Context, key string) (map[string]string, error) {
+	return r.client.HGetAll(ctx, key).Result()
 }
 
 // AddToSet adds member to set
-func (r *RedisService) AddToSet(key string, members ...interface{}) error {
-	return r.client.SAdd(r.ctx, key, members...).Err()
+func (r *RedisService) AddToSet(ctx context.Context, key string, members ...interface{}) error {
+	return r.client.SAdd(ctx, key, members...).Err()
 }
 
 // GetSet retrieves all set members
-func (r *RedisService) GetSet(key string) ([]string, error) {
-	return r.client.SMembers(r.ctx, key).Result()
+func (r *RedisService) GetSet(ctx context.Context, key string) ([]string, error) {
+	return r.client.SMembers(ctx, key).Result()
 }
 
 // RemoveFromSet removes member from set
-func (r *RedisService) RemoveFromSet(key string, members ...interface{}) error {
-	return r.client.SRem(r.ctx, key, members...).Err()
+func (r *RedisService) RemoveFromSet(ctx context.Context, key string, members ...interface{}) error {
+	return r.client.SRem(ctx, key, members...).Err()
 }
 
 // IsInSet checks if member is in set
-func (r *RedisService) IsInSet(key string, member interface{}) (bool, error) {
-	return r.client.SIsMember(r.ctx, key, member).Result()
+func (r *RedisService) IsInSet(ctx context.Context, key string, member interface{}) (bool, error) {
+	return r.client.SIsMember(ctx, key, member).Result()
 }
 
 // PushToList pushes value to list
-func (r *RedisService) PushToList(key string, values ...interface{}) error {
-	return r.client.RPush(r.ctx, key, values...).Err()
+func (r *RedisService) PushToList(ctx context.Context, key string, values ...interface{}) error {
+	return r.client.RPush(ctx, key, values...).Err()
 }
 
 // PopFromList pops value from list
-func (r *RedisService) PopFromList(key string) (string, error) {
-	return r.client.LPop(r.ctx, key).Result()
+func (r *RedisService) PopFromList(ctx context.Context, key string) (string, error) {
+	return r.client.LPop(ctx, key).Result()
 }
 
 // GetList retrieves list range
-func (r *RedisService) GetList(key string, start, stop int64) ([]string, error) {
-	return r.client.LRange(r.ctx, key, start, stop).Result()
+func (r *RedisService) GetList(ctx context.Context, key string, start, stop int64) ([]string, error) {
+	return r.client.LRange(ctx, key, start, stop).Result()
 }
 
 // SetExpire sets expiration on existing key
-func (r *RedisService) SetExpire(key string, expiration time.Duration) error {
+func (r *RedisService) SetExpire(ctx context.Context, key string, expiration time.Duration) error {
 	if r == nil || r.client == nil {
 		return fmt.Errorf("redis is not configured")
 	}
@@ -254,23 +250,23 @@ func (r *RedisService) SetExpire(key string, expiration time.Duration) error {
 	if expiration <= 0 {
 		return fmt.Errorf("expiration must be positive")
 	}
-	return r.client.Expire(r.ctx, key, expiration).Err()
+	return r.client.Expire(ctx, key, expiration).Err()
 }
 
 // GetTTL gets remaining TTL
-func (r *RedisService) GetTTL(key string) (time.Duration, error) {
+func (r *RedisService) GetTTL(ctx context.Context, key string) (time.Duration, error) {
 	if r == nil || r.client == nil {
 		return 0, fmt.Errorf("redis is not configured")
 	}
 	if key == "" {
 		return 0, fmt.Errorf("key is required")
 	}
-	return r.client.TTL(r.ctx, key).Result()
+	return r.client.TTL(ctx, key).Result()
 }
 
 // FlushAll clears all cache (use with caution!)
-func (r *RedisService) FlushAll() error {
-	return r.client.FlushAll(r.ctx).Err()
+func (r *RedisService) FlushAll(ctx context.Context) error {
+	return r.client.FlushAll(ctx).Err()
 }
 
 // Close closes redis connection
@@ -288,42 +284,42 @@ func NewCacheService(redis *RedisService) *CacheService {
 }
 
 // CacheTemplates caches templates list
-func (c *CacheService) CacheTemplates(templates interface{}) error {
-	return c.redis.Set("templates:all", templates, 10*time.Minute)
+func (c *CacheService) CacheTemplates(ctx context.Context, templates interface{}) error {
+	return c.redis.Set(ctx, "templates:all", templates, 10*time.Minute)
 }
 
 // GetCachedTemplates retrieves cached templates
-func (c *CacheService) GetCachedTemplates(dest interface{}) error {
-	return c.redis.Get("templates:all", dest)
+func (c *CacheService) GetCachedTemplates(ctx context.Context, dest interface{}) error {
+	return c.redis.Get(ctx, "templates:all", dest)
 }
 
 // InvalidateTemplatesCache invalidates templates cache
-func (c *CacheService) InvalidateTemplatesCache() error {
-	return c.redis.InvalidatePattern("templates:*")
+func (c *CacheService) InvalidateTemplatesCache(ctx context.Context) error {
+	return c.redis.InvalidatePattern(ctx, "templates:*")
 }
 
 // CacheUser caches user data
-func (c *CacheService) CacheUser(userID uint, user interface{}) error {
+func (c *CacheService) CacheUser(ctx context.Context, userID uint, user interface{}) error {
 	key := fmt.Sprintf("user:%d", userID)
-	return c.redis.Set(key, user, 30*time.Minute)
+	return c.redis.Set(ctx, key, user, 30*time.Minute)
 }
 
 // GetCachedUser retrieves cached user
-func (c *CacheService) GetCachedUser(userID uint, dest interface{}) error {
+func (c *CacheService) GetCachedUser(ctx context.Context, userID uint, dest interface{}) error {
 	key := fmt.Sprintf("user:%d", userID)
-	return c.redis.Get(key, dest)
+	return c.redis.Get(ctx, key, dest)
 }
 
 // InvalidateUserCache invalidates user cache
-func (c *CacheService) InvalidateUserCache(userID uint) error {
+func (c *CacheService) InvalidateUserCache(ctx context.Context, userID uint) error {
 	key := fmt.Sprintf("user:%d", userID)
-	return c.redis.Delete(key)
+	return c.redis.Delete(ctx, key)
 }
 
 // RateLimitCheck checks rate limit for user.
 // It atomically increments the counter and guarantees a TTL is present,
 // preventing keys from persisting forever if an earlier expiration failed.
-func (c *CacheService) RateLimitCheck(userID uint, limit int, window time.Duration) (bool, error) {
+func (c *CacheService) RateLimitCheck(ctx context.Context, userID uint, limit int, window time.Duration) (bool, error) {
 	if c == nil || c.redis == nil {
 		return false, fmt.Errorf("cache service is not initialized")
 	}
@@ -336,7 +332,7 @@ func (c *CacheService) RateLimitCheck(userID uint, limit int, window time.Durati
 
 	key := fmt.Sprintf("ratelimit:user:%d", userID)
 
-	count, err := c.redis.IncrementWithExpire(key, window)
+	count, err := c.redis.IncrementWithExpire(ctx, key, window)
 	if err != nil {
 		return false, err
 	}
@@ -345,31 +341,31 @@ func (c *CacheService) RateLimitCheck(userID uint, limit int, window time.Durati
 }
 
 // SessionStore stores session data
-func (c *CacheService) SessionStore(sessionID string, data interface{}, expiration time.Duration) error {
+func (c *CacheService) SessionStore(ctx context.Context, sessionID string, data interface{}, expiration time.Duration) error {
 	key := fmt.Sprintf("session:%s", sessionID)
-	return c.redis.Set(key, data, expiration)
+	return c.redis.Set(ctx, key, data, expiration)
 }
 
 // SessionGet retrieves session data
-func (c *CacheService) SessionGet(sessionID string, dest interface{}) error {
+func (c *CacheService) SessionGet(ctx context.Context, sessionID string, dest interface{}) error {
 	key := fmt.Sprintf("session:%s", sessionID)
-	return c.redis.Get(key, dest)
+	return c.redis.Get(ctx, key, dest)
 }
 
 // SessionDelete deletes session
-func (c *CacheService) SessionDelete(sessionID string) error {
+func (c *CacheService) SessionDelete(ctx context.Context, sessionID string) error {
 	key := fmt.Sprintf("session:%s", sessionID)
-	return c.redis.Delete(key)
+	return c.redis.Delete(ctx, key)
 }
 
 // CacheStats caches statistics
-func (c *CacheService) CacheStats(statsType string, data interface{}, expiration time.Duration) error {
+func (c *CacheService) CacheStats(ctx context.Context, statsType string, data interface{}, expiration time.Duration) error {
 	key := fmt.Sprintf("stats:%s", statsType)
-	return c.redis.Set(key, data, expiration)
+	return c.redis.Set(ctx, key, data, expiration)
 }
 
 // GetCachedStats retrieves cached statistics
-func (c *CacheService) GetCachedStats(statsType string, dest interface{}) error {
+func (c *CacheService) GetCachedStats(ctx context.Context, statsType string, dest interface{}) error {
 	key := fmt.Sprintf("stats:%s", statsType)
-	return c.redis.Get(key, dest)
+	return c.redis.Get(ctx, key, dest)
 }
