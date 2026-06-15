@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"sort"
 	"time"
 
@@ -295,6 +296,11 @@ func (s *GoPayQRISService) generateQRCodeImage(qrisString, orderNumber string) (
 	// Generate QR code
 	qr, err := qrcode.New(qrisString, qrcode.Medium)
 	if err != nil {
+		return "", err
+	}
+
+	// Ensure directory exists
+	if err := os.MkdirAll("./uploads/qris", 0755); err != nil {
 		return "", err
 	}
 
