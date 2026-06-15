@@ -120,8 +120,18 @@ func (s *EmailService) SendPhotoReadyNotification(user *models.User, photo *mode
 	return s.sendEmail(user.Email, subject, body)
 }
 
-// sendEmail sends email using SMTP
+// sendEmail sends email using the configured driver.
 func (s *EmailService) sendEmail(to, subject, body string) error {
+	if s == nil || s.config == nil {
+		return fmt.Errorf("email service is not initialized")
+	}
+	if to == "" {
+		return fmt.Errorf("recipient address is required")
+	}
+	if subject == "" {
+		return fmt.Errorf("email subject is required")
+	}
+
 	switch strings.ToLower(s.config.Email.Driver) {
 	case "", "disabled":
 		return nil
@@ -129,36 +139,47 @@ func (s *EmailService) sendEmail(to, subject, body string) error {
 		log.Printf("[email:log] to=%s subject=%q body=%s", to, subject, body)
 		return nil
 	case "smtp":
-		// Setup authentication
-		auth := smtp.PlainAuth(
-			"",
-			s.config.Email.SMTPUser,
-			s.config.Email.SMTPPassword,
-			s.config.Email.SMTPHost,
-		)
-
-		// Compose message
-		msg := []byte(fmt.Sprintf(
-			"From: %s <%s>\r\n"+
-				"To: %s\r\n"+
-				"Subject: %s\r\n"+
-				"MIME-Version: 1.0\r\n"+
-				"Content-Type: text/html; charset=UTF-8\r\n"+
-				"\r\n"+
-				"%s\r\n",
-			s.config.Email.FromName,
-			s.config.Email.FromEmail,
-			to,
-			subject,
-			body,
-		))
-
-		// Send email
-		addr := fmt.Sprintf("%s:%d", s.config.Email.SMTPHost, s.config.Email.SMTPPort)
-		return smtp.SendMail(addr, auth, s.config.Email.FromEmail, []string{to}, msg)
+		return s.sendViaSMTP(to, subject, body)
 	default:
 		return fmt.Errorf("unsupported email driver %q", s.config.Email.Driver)
 	}
+}
+
+// sendViaSMTP delivers an email via the SMTP protocol.
+func (s *EmailService) sendViaSMTP(to, subject, body string) error {
+	cfg := s.config.Email
+	if cfg.SMTPHost == "" {
+		return fmt.Errorf("SMTP host is not configured")
+	}
+	if cfg.SMTPPort <= 0 || cfg.SMTPPort > 65535 {
+		return fmt.Errorf("SMTP port %d is invalid", cfg.SMTPPort)
+	}
+	if cfg.FromEmail == "" {
+		return fmt.Errorf("sender email address is not configured")
+	}
+
+	var auth smtp.Auth
+	if cfg.SMTPUser != "" || cfg.SMTPPassword != "" {
+		auth = smtp.PlainAuth("", cfg.SMTPUser, cfg.SMTPPassword, cfg.SMTPHost)
+	}
+
+	msg := []byte(fmt.Sprintf(
+		"From: %s <%s>\r\n"+
+			"To: %s\r\n"+
+			"Subject: %s\r\n"+
+			"MIME-Version: 1.0\r\n"+
+			"Content-Type: text/html; charset=UTF-8\r\n"+
+			"\r\n"+
+			"%s\r\n",
+		cfg.FromName,
+		cfg.FromEmail,
+		to,
+		subject,
+		body,
+	))
+
+	addr := fmt.Sprintf("%s:%d", cfg.SMTPHost, cfg.SMTPPort)
+	return smtp.SendMail(addr, auth, cfg.FromEmail, []string{to}, msg)
 }
 
 // Helper function to format currency
@@ -168,11 +189,17 @@ func formatCurrency(amount float64) string {
 
 // SendBulkEmail sends email to multiple recipients
 func (s *EmailService) SendBulkEmail(recipients []string, subject, body string) error {
+	if len(recipients) == 0 {
+		return fmt.Errorf("no recipients provided")
+	}
+	if subject == "" {
+		return fmt.Errorf("subject is required")
+	}
+
 	var failures []string
 	for _, recipient := range recipients {
 		if err := s.sendEmail(recipient, subject, body); err != nil {
-			// Log error but continue with other recipients
-			fmt.Printf("Failed to send email to %s: %v\n", recipient, err)
+			log.Printf("Failed to send email to %s: %v", recipient, err)
 			failures = append(failures, fmt.Sprintf("%s: %v", recipient, err))
 		}
 	}
