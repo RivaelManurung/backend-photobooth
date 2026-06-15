@@ -286,20 +286,73 @@ func (tp *TemplateProcessor) hexToColor(hex string) color.Color {
 
 // getFontPath returns path to font file
 func (tp *TemplateProcessor) getFontPath(family string) string {
-	// Map font families to actual font files
-	fontMap := map[string]string{
-		"Geist":     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-		"Arial":     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-		"Helvetica": "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-		"Times":     "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+	// Candidate paths for each font family
+	fontCandidates := map[string][]string{
+		"Geist": {
+			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+			"/usr/share/fonts/TTF/DejaVuSans.ttf",
+			"/usr/share/fonts/dejavu/DejaVuSans.ttf",
+			"/usr/local/share/fonts/DejaVuSans.ttf",
+		},
+		"Arial": {
+			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+			"/usr/share/fonts/TTF/DejaVuSans.ttf",
+			"/usr/share/fonts/dejavu/DejaVuSans.ttf",
+			"/usr/local/share/fonts/DejaVuSans.ttf",
+		},
+		"Helvetica": {
+			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+			"/usr/share/fonts/TTF/DejaVuSans.ttf",
+			"/usr/share/fonts/dejavu/DejaVuSans.ttf",
+			"/usr/local/share/fonts/DejaVuSans.ttf",
+		},
+		"Times": {
+			"/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+			"/usr/share/fonts/TTF/DejaVuSerif.ttf",
+			"/usr/share/fonts/dejavu/DejaVuSerif.ttf",
+			"/usr/local/share/fonts/DejaVuSerif.ttf",
+		},
 	}
 
-	if path, ok := fontMap[family]; ok {
-		return path
+	candidates, ok := fontCandidates[family]
+	if !ok {
+		candidates = fontCandidates["Geist"]
 	}
 
-	// Default font
-	return "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+	// Return first candidate that exists
+	for _, path := range candidates {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+
+	// Last resort: search common directories for known fallback fonts
+	commonDirs := []string{
+		"/usr/share/fonts/truetype/dejavu/",
+		"/usr/share/fonts/TTF/",
+		"/usr/share/fonts/dejavu/",
+		"/usr/local/share/fonts/",
+	}
+	fallbackNames := []string{
+		"DejaVuSans.ttf", "DejaVuSerif.ttf",
+		"FreeSans.ttf", "FreeSerif.ttf",
+		"LiberationSans-Regular.ttf", "LiberationSerif-Regular.ttf",
+	}
+
+	for _, dir := range commonDirs {
+		for _, name := range fallbackNames {
+			path := filepath.Join(dir, name)
+			if _, err := os.Stat(path); err == nil {
+				return path
+			}
+		}
+	}
+
+	// Default to first candidate even if missing, letting LoadFontFace report the error
+	if len(candidates) > 0 {
+		return candidates[0]
+	}
+	return ""
 }
 
 // GenerateThumbnail generates thumbnail from template background
