@@ -19,6 +19,9 @@ import (
 	"github.com/skip2/go-qrcode"
 )
 
+// maxResponseBytes limits the response body size to prevent memory exhaustion.
+const maxResponseBytes = 10 << 20 // 10 MB
+
 type GoPayQRISService struct {
 	config      *config.Config
 	merchantID  string
@@ -26,6 +29,7 @@ type GoPayQRISService struct {
 	baseURL     string
 	callbackURL string
 	terminalID  string
+	httpClient  *http.Client
 }
 
 // GoPayQRISRequest represents request to create QRIS
@@ -79,6 +83,17 @@ func NewGoPayQRISService(cfg *config.Config) *GoPayQRISService {
 		baseURL:     cfg.Payment.GoPayBaseURL,
 		callbackURL: cfg.Payment.GoPayCallbackURL,
 		terminalID:  terminalID,
+		httpClient: &http.Client{
+			Timeout: 30 * time.Second,
+			Transport: &http.Transport{
+				MaxIdleConns:        100,
+				MaxIdleConnsPerHost: 100,
+				MaxConnsPerHost:     100,
+				IdleConnTimeout:     90 * time.Second,
+				TLSHandshakeTimeout: 10 * time.Second,
+				ForceAttemptHTTP2:   true,
+			},
+		},
 	}
 }
 
@@ -225,37 +240,46 @@ func (s *GoPayQRISService) CancelQRIS(transactionID string) error {
 	return nil
 }
 
-// callGoPayAPI makes HTTP request to GoPay API
+// callGoPayAPI makes HTTP request to GoPay API using the shared http.Client.
 func (s *GoPayQRISService) callGoPayAPI(endpoint string, payload interface{}, signature string) ([]byte, error) {
+	if s == nil || s.httpClient == nil {
+		return nil, fmt.Errorf("GoPay service or HTTP client is not initialized")
+	}
+	if endpoint == "" {
+		return nil, fmt.Errorf("endpoint is required")
+	}
+	if s.baseURL == "" {
+		return nil, fmt.Errorf("base URL is not configured")
+	}
+
 	jsonData, err := json.Marshal(payload)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("marshal payload: %w", err)
 	}
 
 	url := s.baseURL + endpoint
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(jsonData))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create request: %w", err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Signature", signature)
 	req.Header.Set("X-Merchant-ID", s.merchantID)
 
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("do request: %w", err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read response: %w", err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GoPay API error: %s", string(body))
+		return nil, fmt.Errorf("GoPay API error (status %d): %s", resp.StatusCode, string(body))
 	}
 
 	return body, nil
