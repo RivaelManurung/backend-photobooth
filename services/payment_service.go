@@ -107,17 +107,20 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 			failureReason = failureReason[:maxFailureReasonLen]
 		}
 
-		// Mark payment attempt as FAILED independently. This must survive even if
-		// the order-status update fails, so we do not wrap both in a single
-		// transaction.
-		if dbErr := s.db.Model(qrisPayment).Update("status", "failed").Error; dbErr != nil {
-			return nil, nil, fmt.Errorf("failed to create QRIS: %w; failed to update payment status: %v", err, dbErr)
-		}
+		// Atomically mark both payment and order as failed to prevent
+		// inconsistent state where one is failed and the other remains pending.
+		dbErr := s.db.Transaction(func(tx *gorm.DB) error {
+			if dbErr := tx.Model(qrisPayment).Update("status", "failed").Error; dbErr != nil {
+				return fmt.Errorf("update payment status: %w", dbErr)
+			}
+			if dbErr := order.MarkAsFailed(tx, failureReason); dbErr != nil {
+				return fmt.Errorf("update order status: %w", dbErr)
+			}
+			return nil
+		})
 
-		// Mark order as failed. The error is explicitly checked so the order is
-		// not left in pending state while the payment is failed.
-		if dbErr := order.MarkAsFailed(s.db, failureReason); dbErr != nil {
-			return nil, nil, fmt.Errorf("failed to create QRIS: %w; failed to update order status: %v", err, dbErr)
+		if dbErr != nil {
+			return nil, nil, fmt.Errorf("failed to create QRIS: %w; failed to record failure: %v", err, dbErr)
 		}
 
 		return nil, nil, fmt.Errorf("failed to create QRIS: %w", err)
