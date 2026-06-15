@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,6 +20,12 @@ const (
 	JobNotificationReady = "notification.photo_ready"
 	JobAIAnalysis        = "ai.analysis"
 	defaultQueueName     = "photobooth:jobs"
+)
+
+// Sentinel errors returned by QueueService when it is not fully initialized.
+var (
+	ErrQueueNotConfigured = errors.New("queue is not configured")
+	ErrInvalidJobType     = errors.New("job type is required")
 )
 
 type QueueJob struct {
@@ -42,31 +49,53 @@ type QueueService struct {
 	queue  string
 }
 
+// NewQueueService creates a QueueService backed by the provided RedisService.
+// It never returns nil; if redisService is unavailable the service will return
+// errors on every operation, allowing callers to use it without nil checks.
 func NewQueueService(redisService *RedisService) *QueueService {
-	if redisService == nil || redisService.Client() == nil {
-		return nil
+	var client *redis.Client
+	if redisService != nil {
+		client = redisService.Client()
 	}
-	return &QueueService{client: redisService.Client(), queue: defaultQueueName}
+	return &QueueService{
+		client: client,
+		queue:  defaultQueueName,
+	}
 }
 
 func (q *QueueService) Enqueue(ctx context.Context, jobType string, payload interface{}) error {
 	if q == nil || q.client == nil {
-		return fmt.Errorf("queue is not configured")
+		return ErrQueueNotConfigured
 	}
+	if ctx == nil {
+		return errors.New("context is required")
+	}
+	if jobType == "" {
+		return ErrInvalidJobType
+	}
+
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return fmt.Errorf("marshal payload: %w", err)
 	}
-	jobBody, err := json.Marshal(QueueJob{
-		ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
+
+	now := time.Now()
+	job := QueueJob{
+		ID:        fmt.Sprintf("%d", now.UnixNano()),
 		Type:      jobType,
 		Payload:   body,
-		CreatedAt: time.Now(),
-	})
-	if err != nil {
-		return err
+		CreatedAt: now,
 	}
-	return q.client.LPush(ctx, q.queue, jobBody).Err()
+
+	jobBody, err := json.Marshal(job)
+	if err != nil {
+		return fmt.Errorf("marshal job: %w", err)
+	}
+
+	if err := q.client.LPush(ctx, q.queue, jobBody).Err(); err != nil {
+		return fmt.Errorf("enqueue job: %w", err)
+	}
+	return nil
 }
 
 func (q *QueueService) EnqueuePhotoProcess(ctx context.Context, photoID uint) error {
@@ -79,18 +108,25 @@ func (q *QueueService) EnqueueAIAnalysis(ctx context.Context, photoID uint) erro
 
 func (q *QueueService) Dequeue(ctx context.Context, timeout time.Duration) (*QueueJob, error) {
 	if q == nil || q.client == nil {
-		return nil, fmt.Errorf("queue is not configured")
+		return nil, ErrQueueNotConfigured
 	}
+	if ctx == nil {
+		return nil, errors.New("context is required")
+	}
+
 	result, err := q.client.BRPop(ctx, timeout, q.queue).Result()
 	if err != nil {
+		// Preserve redis.Nil so callers can detect empty-queue / timeout
+		// without breaking existing code that compares the error directly.
 		return nil, err
 	}
 	if len(result) != 2 {
-		return nil, fmt.Errorf("unexpected queue response")
+		return nil, fmt.Errorf("unexpected queue response length: %d", len(result))
 	}
+
 	var job QueueJob
 	if err := json.Unmarshal([]byte(result[1]), &job); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unmarshal job: %w", err)
 	}
 	return &job, nil
 }
