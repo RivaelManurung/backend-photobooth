@@ -131,6 +131,9 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 	}
 
 	order.PaymentID = updatedQRIS.GoPayTransactionID
+	if err := s.db.Save(&order).Error; err != nil {
+		return nil, nil, fmt.Errorf("failed to save order: %w", err)
+	}
 	return &order, qrisPayment, nil
 }
 
