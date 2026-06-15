@@ -64,6 +64,12 @@ func (r *RedisService) Ping(ctx context.Context) error {
 
 // Set stores a value with expiration
 func (r *RedisService) Set(ctx context.Context, key string, value interface{}, expiration time.Duration) error {
+	if r == nil || r.client == nil {
+		return fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return fmt.Errorf("key is required")
+	}
 	jsonValue, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -74,6 +80,12 @@ func (r *RedisService) Set(ctx context.Context, key string, value interface{}, e
 
 // Get retrieves a value
 func (r *RedisService) Get(ctx context.Context, key string, dest interface{}) error {
+	if r == nil || r.client == nil {
+		return fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return fmt.Errorf("key is required")
+	}
 	val, err := r.client.Get(ctx, key).Result()
 	if err != nil {
 		return err
@@ -160,11 +172,29 @@ func (r *RedisService) Decrement(ctx context.Context, key string) (int64, error)
 
 // SetWithTTL sets a value with TTL in seconds
 func (r *RedisService) SetWithTTL(ctx context.Context, key string, value interface{}, ttlSeconds int) error {
+	if r == nil || r.client == nil {
+		return fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return fmt.Errorf("key is required")
+	}
+	if ttlSeconds <= 0 {
+		return fmt.Errorf("ttl must be positive")
+	}
 	return r.Set(ctx, key, value, time.Duration(ttlSeconds)*time.Second)
 }
 
 // GetOrSet gets value or sets it if not exists
 func (r *RedisService) GetOrSet(ctx context.Context, key string, dest interface{}, setter func() (interface{}, error), expiration time.Duration) error {
+	if r == nil || r.client == nil {
+		return fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return fmt.Errorf("key is required")
+	}
+	if setter == nil {
+		return fmt.Errorf("setter is required")
+	}
 	// Try to get from cache
 	err := r.Get(ctx, key, dest)
 	if err == nil {
@@ -183,7 +213,10 @@ func (r *RedisService) GetOrSet(ctx context.Context, key string, dest interface{
 	}
 
 	// Marshal to dest
-	jsonValue, _ := json.Marshal(value)
+	jsonValue, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Errorf("marshal value: %w", err)
+	}
 	return json.Unmarshal(jsonValue, dest)
 }
 
@@ -236,6 +269,15 @@ func (r *RedisService) InvalidatePattern(ctx context.Context, pattern string) er
 
 // SetHash stores a hash
 func (r *RedisService) SetHash(ctx context.Context, key string, field string, value interface{}) error {
+	if r == nil || r.client == nil {
+		return fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return fmt.Errorf("key is required")
+	}
+	if field == "" {
+		return fmt.Errorf("field is required")
+	}
 	jsonValue, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -246,6 +288,15 @@ func (r *RedisService) SetHash(ctx context.Context, key string, field string, va
 
 // GetHash retrieves a hash field
 func (r *RedisService) GetHash(ctx context.Context, key string, field string, dest interface{}) error {
+	if r == nil || r.client == nil {
+		return fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return fmt.Errorf("key is required")
+	}
+	if field == "" {
+		return fmt.Errorf("field is required")
+	}
 	val, err := r.client.HGet(ctx, key, field).Result()
 	if err != nil {
 		return err
@@ -256,41 +307,89 @@ func (r *RedisService) GetHash(ctx context.Context, key string, field string, de
 
 // GetAllHash retrieves all hash fields
 func (r *RedisService) GetAllHash(ctx context.Context, key string) (map[string]string, error) {
+	if r == nil || r.client == nil {
+		return nil, fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return nil, fmt.Errorf("key is required")
+	}
 	return r.client.HGetAll(ctx, key).Result()
 }
 
 // AddToSet adds member to set
 func (r *RedisService) AddToSet(ctx context.Context, key string, members ...interface{}) error {
+	if r == nil || r.client == nil {
+		return fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return fmt.Errorf("key is required")
+	}
 	return r.client.SAdd(ctx, key, members...).Err()
 }
 
 // GetSet retrieves all set members
 func (r *RedisService) GetSet(ctx context.Context, key string) ([]string, error) {
+	if r == nil || r.client == nil {
+		return nil, fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return nil, fmt.Errorf("key is required")
+	}
 	return r.client.SMembers(ctx, key).Result()
 }
 
 // RemoveFromSet removes member from set
 func (r *RedisService) RemoveFromSet(ctx context.Context, key string, members ...interface{}) error {
+	if r == nil || r.client == nil {
+		return fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return fmt.Errorf("key is required")
+	}
 	return r.client.SRem(ctx, key, members...).Err()
 }
 
 // IsInSet checks if member is in set
 func (r *RedisService) IsInSet(ctx context.Context, key string, member interface{}) (bool, error) {
+	if r == nil || r.client == nil {
+		return false, fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return false, fmt.Errorf("key is required")
+	}
 	return r.client.SIsMember(ctx, key, member).Result()
 }
 
 // PushToList pushes value to list
 func (r *RedisService) PushToList(ctx context.Context, key string, values ...interface{}) error {
+	if r == nil || r.client == nil {
+		return fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return fmt.Errorf("key is required")
+	}
 	return r.client.RPush(ctx, key, values...).Err()
 }
 
 // PopFromList pops value from list
 func (r *RedisService) PopFromList(ctx context.Context, key string) (string, error) {
+	if r == nil || r.client == nil {
+		return "", fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return "", fmt.Errorf("key is required")
+	}
 	return r.client.LPop(ctx, key).Result()
 }
 
 // GetList retrieves list range
 func (r *RedisService) GetList(ctx context.Context, key string, start, stop int64) ([]string, error) {
+	if r == nil || r.client == nil {
+		return nil, fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return nil, fmt.Errorf("key is required")
+	}
 	return r.client.LRange(ctx, key, start, stop).Result()
 }
 
@@ -346,33 +445,51 @@ func NewCacheService(redis *RedisService) *CacheService {
 
 // CacheTemplates caches templates list
 func (c *CacheService) CacheTemplates(ctx context.Context, templates interface{}) error {
+	if c == nil || c.redis == nil {
+		return fmt.Errorf("cache service is not initialized")
+	}
 	return c.redis.Set(ctx, "templates:all", templates, 10*time.Minute)
 }
 
 // GetCachedTemplates retrieves cached templates
 func (c *CacheService) GetCachedTemplates(ctx context.Context, dest interface{}) error {
+	if c == nil || c.redis == nil {
+		return fmt.Errorf("cache service is not initialized")
+	}
 	return c.redis.Get(ctx, "templates:all", dest)
 }
 
 // InvalidateTemplatesCache invalidates templates cache
 func (c *CacheService) InvalidateTemplatesCache(ctx context.Context) error {
+	if c == nil || c.redis == nil {
+		return fmt.Errorf("cache service is not initialized")
+	}
 	return c.redis.InvalidatePattern(ctx, "templates:*")
 }
 
 // CacheUser caches user data
 func (c *CacheService) CacheUser(ctx context.Context, userID uint, user interface{}) error {
+	if c == nil || c.redis == nil {
+		return fmt.Errorf("cache service is not initialized")
+	}
 	key := fmt.Sprintf("user:%d", userID)
 	return c.redis.Set(ctx, key, user, 30*time.Minute)
 }
 
 // GetCachedUser retrieves cached user
 func (c *CacheService) GetCachedUser(ctx context.Context, userID uint, dest interface{}) error {
+	if c == nil || c.redis == nil {
+		return fmt.Errorf("cache service is not initialized")
+	}
 	key := fmt.Sprintf("user:%d", userID)
 	return c.redis.Get(ctx, key, dest)
 }
 
 // InvalidateUserCache invalidates user cache
 func (c *CacheService) InvalidateUserCache(ctx context.Context, userID uint) error {
+	if c == nil || c.redis == nil {
+		return fmt.Errorf("cache service is not initialized")
+	}
 	key := fmt.Sprintf("user:%d", userID)
 	return c.redis.Delete(ctx, key)
 }
@@ -403,30 +520,45 @@ func (c *CacheService) RateLimitCheck(ctx context.Context, userID uint, limit in
 
 // SessionStore stores session data
 func (c *CacheService) SessionStore(ctx context.Context, sessionID string, data interface{}, expiration time.Duration) error {
+	if c == nil || c.redis == nil {
+		return fmt.Errorf("cache service is not initialized")
+	}
 	key := fmt.Sprintf("session:%s", sessionID)
 	return c.redis.Set(ctx, key, data, expiration)
 }
 
 // SessionGet retrieves session data
 func (c *CacheService) SessionGet(ctx context.Context, sessionID string, dest interface{}) error {
+	if c == nil || c.redis == nil {
+		return fmt.Errorf("cache service is not initialized")
+	}
 	key := fmt.Sprintf("session:%s", sessionID)
 	return c.redis.Get(ctx, key, dest)
 }
 
 // SessionDelete deletes session
 func (c *CacheService) SessionDelete(ctx context.Context, sessionID string) error {
+	if c == nil || c.redis == nil {
+		return fmt.Errorf("cache service is not initialized")
+	}
 	key := fmt.Sprintf("session:%s", sessionID)
 	return c.redis.Delete(ctx, key)
 }
 
 // CacheStats caches statistics
 func (c *CacheService) CacheStats(ctx context.Context, statsType string, data interface{}, expiration time.Duration) error {
+	if c == nil || c.redis == nil {
+		return fmt.Errorf("cache service is not initialized")
+	}
 	key := fmt.Sprintf("stats:%s", statsType)
 	return c.redis.Set(ctx, key, data, expiration)
 }
 
 // GetCachedStats retrieves cached statistics
 func (c *CacheService) GetCachedStats(ctx context.Context, statsType string, dest interface{}) error {
+	if c == nil || c.redis == nil {
+		return fmt.Errorf("cache service is not initialized")
+	}
 	key := fmt.Sprintf("stats:%s", statsType)
 	return c.redis.Get(ctx, key, dest)
 }
