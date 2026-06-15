@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 
 	"github.com/disintegration/imaging"
+	"github.com/google/uuid"
 )
 
 type ImageProcessor struct {
@@ -186,20 +187,20 @@ func (ip *ImageProcessor) CreatePhotoStrip(photos []string, template *models.Tem
 		currentY += photoHeight + spacing
 	}
 
-	// Save strip
-	outputPath := filepath.Join(".", "uploads", "strips", fmt.Sprintf("strip-%d.png", os.Getpid()))
+	// Save strip with a reliably unique filename
+	outputPath := filepath.Join(".", "uploads", "strips", fmt.Sprintf("strip-%s.png", uuid.New().String()))
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0755); err != nil {
-		return "", err
+		return "", fmt.Errorf("failed to create strips directory: %w", err)
 	}
 
 	outFile, err := os.Create(outputPath)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("failed to create strip file: %w", err)
 	}
 	defer outFile.Close()
 
 	if err := png.Encode(outFile, strip); err != nil {
-		return "", err
+		return "", fmt.Errorf("failed to encode strip image: %w", err)
 	}
 
 	return outputPath, nil
