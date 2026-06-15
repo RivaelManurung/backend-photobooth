@@ -15,18 +15,28 @@ type RedisService struct {
 }
 
 func NewRedisService(cfg *config.Config) (*RedisService, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("config is required")
+	}
+
 	addr := cfg.Redis.Addr
 	if addr == "" {
 		addr = fmt.Sprintf("%s:%s", cfg.Redis.Host, cfg.Redis.Port)
 	}
+	if addr == "" || addr == ":" {
+		return nil, fmt.Errorf("redis address is not configured")
+	}
+
 	client := redis.NewClient(&redis.Options{
 		Addr:     addr,
 		Password: cfg.Redis.Password,
 		DB:       cfg.Redis.DB,
 	})
 
-	// Test connection
-	if err := client.Ping(context.Background()).Err(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := client.Ping(ctx).Err(); err != nil {
+		_ = client.Close()
 		return nil, fmt.Errorf("redis connection failed: %w", err)
 	}
 
