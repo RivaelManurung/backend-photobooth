@@ -90,7 +90,9 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 	updatedQRIS, err := s.qrisService.CreateQRIS(&order, user)
 	if err != nil {
 		// Mark payment attempt as FAILED
-		s.db.Model(qrisPayment).Update("status", "failed")
+		if dbErr := s.db.Model(qrisPayment).Update("status", "failed").Error; dbErr != nil {
+			return nil, nil, fmt.Errorf("failed to create QRIS: %w; failed to update payment status: %v", err, dbErr)
+		}
 		_ = order.MarkAsFailed(s.db, err.Error())
 		return nil, nil, fmt.Errorf("failed to create QRIS: %w", err)
 	}
@@ -112,7 +114,9 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 	}
 
 	order.PaymentID = updatedQRIS.GoPayTransactionID
-	s.db.Save(&order)
+	if err := s.db.Save(&order).Error; err != nil {
+		return nil, nil, fmt.Errorf("failed to save order with payment ID: %w", err)
+	}
 
 	return &order, qrisPayment, nil
 }
