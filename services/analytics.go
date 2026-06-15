@@ -23,12 +23,18 @@ func NewAnalyticsService(db *gorm.DB) *AnalyticsService {
 	return &AnalyticsService{db: db}
 }
 
+// Sentinel errors for AnalyticsService initialization and input validation.
+var (
+	errAnalyticsNotInitialized = errors.New("analytics service is not initialized")
+	errContextRequired         = errors.New("context is required")
+)
+
 func (s *AnalyticsService) Track(ctx context.Context, event models.AnalyticsEvent) error {
 	if s == nil || s.db == nil {
-		return errors.New("analytics service is not initialized")
+		return errAnalyticsNotInitialized
 	}
 	if ctx == nil {
-		return errors.New("context is required")
+		return errContextRequired
 	}
 	if event.CreatedAt.IsZero() {
 		event.CreatedAt = time.Now()
@@ -37,8 +43,11 @@ func (s *AnalyticsService) Track(ctx context.Context, event models.AnalyticsEven
 }
 
 func (s *AnalyticsService) TrackWithMetadata(ctx context.Context, eventName string, actorUserID *uint, metadata map[string]interface{}) error {
+	if s == nil || s.db == nil {
+		return errAnalyticsNotInitialized
+	}
 	if ctx == nil {
-		return errors.New("context is required")
+		return errContextRequired
 	}
 	if eventName == "" {
 		return errors.New("event name is required")
@@ -57,17 +66,23 @@ func (s *AnalyticsService) TrackWithMetadata(ctx context.Context, eventName stri
 }
 
 func (s *AnalyticsService) AggregateDailyStats(ctx context.Context, date time.Time) error {
-	// Raw events are stored first. Aggregation is intentionally conservative and can
-	// be expanded without changing event ingestion.
+	if s == nil || s.db == nil {
+		return errAnalyticsNotInitialized
+	}
+	if ctx == nil {
+		return errContextRequired
+	}
+	// Raw events are stored first. Aggregation is intentionally conservative and
+	// can be expanded without changing event ingestion.
 	return nil
 }
 
 func (s *AnalyticsService) GetDashboardStats(ctx context.Context, start, end time.Time) (map[string]int64, error) {
 	if s == nil || s.db == nil {
-		return nil, errors.New("analytics service is not initialized")
+		return nil, errAnalyticsNotInitialized
 	}
 	if ctx == nil {
-		return nil, errors.New("context is required")
+		return nil, errContextRequired
 	}
 
 	var count int64
