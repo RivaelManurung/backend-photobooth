@@ -43,7 +43,7 @@ func NewStorageService(cfg *config.Config) *StorageService {
 
 // UploadFile uploads a file to storage
 func (s *StorageService) UploadFile(file *multipart.FileHeader, folder string) (string, error) {
-	// Validate file size
+	// Validate declared file size (fast path)
 	if file.Size > s.config.Storage.MaxUploadSize {
 		return "", fmt.Errorf("file size exceeds maximum allowed size")
 	}
@@ -54,11 +54,26 @@ func (s *StorageService) UploadFile(file *multipart.FileHeader, folder string) (
 	}
 	defer src.Close()
 
-	buf := bytes.NewBuffer(nil)
-	if _, err := io.Copy(buf, src); err != nil {
+	// Read at most MaxUploadSize+1 bytes to prevent memory exhaustion from
+	// files that are larger than the declared size.
+	maxSize := s.config.Storage.MaxUploadSize
+	if maxSize < 0 {
+		return "", fmt.Errorf("invalid max upload size configuration")
+	}
+	limit := maxSize + 1
+	if limit < 0 { // int64 overflow protection
+		limit = maxSize
+	}
+
+	buf := bytes.NewBuffer(make([]byte, 0, limit))
+	if _, err := io.Copy(buf, io.LimitReader(src, limit)); err != nil {
 		return "", fmt.Errorf("failed to read file: %w", err)
 	}
 	data := buf.Bytes()
+	if int64(len(data)) > maxSize {
+		return "", fmt.Errorf("file size exceeds maximum allowed size")
+	}
+
 	contentType, ext, err := s.validateImageBytes(data)
 	if err != nil {
 		return "", err
@@ -98,6 +113,9 @@ func (s *StorageService) UploadFile(file *multipart.FileHeader, folder string) (
 
 // UploadFromBytes uploads raw bytes (e.g. from base64-decoded PNG) to storage
 func (s *StorageService) UploadFromBytes(data []byte, folder, contentType string) (string, error) {
+	if int64(len(data)) > s.config.Storage.MaxUploadSize {
+		return "", fmt.Errorf("file size exceeds maximum allowed size")
+	}
 	ext := ".jpg"
 	if contentType == "image/png" {
 		ext = ".png"
