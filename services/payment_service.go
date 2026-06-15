@@ -93,7 +93,9 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 		if dbErr := s.db.Model(qrisPayment).Update("status", "failed").Error; dbErr != nil {
 			return nil, nil, fmt.Errorf("failed to create QRIS: %w; failed to update payment status: %v", err, dbErr)
 		}
-		_ = order.MarkAsFailed(s.db, err.Error())
+		if dbErr := order.MarkAsFailed(s.db, err.Error()); dbErr != nil {
+			return nil, nil, fmt.Errorf("failed to create QRIS: %w; failed to update order status: %v", err, dbErr)
+		}
 		return nil, nil, fmt.Errorf("failed to create QRIS: %w", err)
 	}
 
