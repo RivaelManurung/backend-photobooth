@@ -115,9 +115,13 @@ func (s *GoPayQRISService) CreateQRIS(order *models.Order, user *models.User) (*
 	}
 
 	// Parse expiry time
-	expiresAt, _ := time.Parse(time.RFC3339, goPayResponse.ExpiresAt)
-	if expiresAt.IsZero() {
-		expiresAt = time.Now().Add(15 * time.Minute)
+	expiresAt, err := time.Parse(time.RFC3339, goPayResponse.ExpiresAt)
+	if err != nil {
+		if goPayResponse.ExpiresAt == "" {
+			expiresAt = time.Now().Add(15 * time.Minute)
+		} else {
+			return nil, fmt.Errorf("failed to parse expiry time: %w", err)
+		}
 	}
 
 	// Create QRIS payment record
