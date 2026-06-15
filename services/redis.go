@@ -92,6 +92,22 @@ func (r *RedisService) Increment(key string) (int64, error) {
 	return r.client.Incr(r.ctx, key).Result()
 }
 
+// IncrementWithExpire atomically increments a counter and sets expiration if the key is new
+func (r *RedisService) IncrementWithExpire(key string, expiration time.Duration) (int64, error) {
+	luaScript := `
+		local current = redis.call("incr", KEYS[1])
+		if tonumber(current) == 1 then
+			redis.call("pexpire", KEYS[1], ARGV[1])
+		end
+		return current
+	`
+	result, err := r.client.Eval(r.ctx, luaScript, []string{key}, expiration.Milliseconds()).Result()
+	if err != nil {
+		return 0, err
+	}
+	return result.(int64), nil
+}
+
 // Decrement decrements a counter
 func (r *RedisService) Decrement(key string) (int64, error) {
 	return r.client.Decr(r.ctx, key).Result()
@@ -263,14 +279,9 @@ func (c *CacheService) InvalidateUserCache(userID uint) error {
 func (c *CacheService) RateLimitCheck(userID uint, limit int, window time.Duration) (bool, error) {
 	key := fmt.Sprintf("ratelimit:user:%d", userID)
 
-	count, err := c.redis.Increment(key)
+	count, err := c.redis.IncrementWithExpire(key, window)
 	if err != nil {
 		return false, err
-	}
-
-	if count == 1 {
-		// First request, set expiration
-		_ = c.redis.SetExpire(key, window)
 	}
 
 	return count <= int64(limit), nil
