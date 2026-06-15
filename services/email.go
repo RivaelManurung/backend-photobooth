@@ -9,10 +9,13 @@ import (
 	"log"
 	"net/smtp"
 	"strings"
+	"sync"
 )
 
 type EmailService struct {
-	config *config.Config
+	config    *config.Config
+	templates map[string]*EmailTemplate
+	loadOnce  sync.Once
 }
 
 func NewEmailService(cfg *config.Config) *EmailService {
@@ -215,8 +218,9 @@ type EmailTemplate struct {
 	Body    *template.Template
 }
 
-// LoadEmailTemplates loads email templates from files
-func (s *EmailService) LoadEmailTemplates() map[string]*EmailTemplate {
+// loadTemplates parses and returns the built-in email templates.
+// It is called once by LoadEmailTemplates and cached for the lifetime of the service.
+func (s *EmailService) loadTemplates() map[string]*EmailTemplate {
 	templates := make(map[string]*EmailTemplate)
 
 	// Welcome email template
@@ -256,17 +260,46 @@ func (s *EmailService) LoadEmailTemplates() map[string]*EmailTemplate {
 	return templates
 }
 
+// LoadEmailTemplates loads email templates from files
+func (s *EmailService) LoadEmailTemplates() map[string]*EmailTemplate {
+	if s == nil {
+		return nil
+	}
+	s.loadOnce.Do(func() {
+		s.templates = s.loadTemplates()
+	})
+	// Return a shallow copy to prevent callers from mutating the internal cache.
+	cpy := make(map[string]*EmailTemplate, len(s.templates))
+	for k, v := range s.templates {
+		cpy[k] = v
+	}
+	return cpy
+}
+
 // SendTemplatedEmail sends email using template
 func (s *EmailService) SendTemplatedEmail(to, templateName string, data interface{}) error {
+	if s == nil || s.config == nil {
+		return fmt.Errorf("email service is not initialized")
+	}
+	if to == "" {
+		return fmt.Errorf("recipient address is required")
+	}
+	if templateName == "" {
+		return fmt.Errorf("template name is required")
+	}
+
 	templates := s.LoadEmailTemplates()
 	tmpl, exists := templates[templateName]
 	if !exists {
 		return fmt.Errorf("template %s not found", templateName)
 	}
+	if tmpl == nil || tmpl.Body == nil {
+		return fmt.Errorf("template %s is not initialized", templateName)
+	}
 
 	var body bytes.Buffer
 	if err := tmpl.Body.Execute(&body, data); err != nil {
-		return err
+		return fmt.Errorf("failed to execute template %s: %w", templateName, err)
 	}
 
 	return s.sendEmail(to, tmpl.Subject, body.String())
