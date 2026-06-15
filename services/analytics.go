@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -26,6 +27,9 @@ func (s *AnalyticsService) Track(ctx context.Context, event models.AnalyticsEven
 	if s == nil || s.db == nil {
 		return errors.New("analytics service is not initialized")
 	}
+	if ctx == nil {
+		return errors.New("context is required")
+	}
 	if event.CreatedAt.IsZero() {
 		event.CreatedAt = time.Now()
 	}
@@ -33,7 +37,18 @@ func (s *AnalyticsService) Track(ctx context.Context, event models.AnalyticsEven
 }
 
 func (s *AnalyticsService) TrackWithMetadata(ctx context.Context, eventName string, actorUserID *uint, metadata map[string]interface{}) error {
-	encoded, _ := json.Marshal(metadata)
+	if ctx == nil {
+		return errors.New("context is required")
+	}
+	if eventName == "" {
+		return errors.New("event name is required")
+	}
+
+	encoded, err := json.Marshal(metadata)
+	if err != nil {
+		return fmt.Errorf("marshal analytics metadata: %w", err)
+	}
+
 	return s.Track(ctx, models.AnalyticsEvent{
 		EventName:   eventName,
 		ActorUserID: actorUserID,
@@ -48,6 +63,13 @@ func (s *AnalyticsService) AggregateDailyStats(ctx context.Context, date time.Ti
 }
 
 func (s *AnalyticsService) GetDashboardStats(ctx context.Context, start, end time.Time) (map[string]int64, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("analytics service is not initialized")
+	}
+	if ctx == nil {
+		return nil, errors.New("context is required")
+	}
+
 	var count int64
 	err := s.db.WithContext(ctx).
 		Model(&models.AnalyticsEvent{}).
