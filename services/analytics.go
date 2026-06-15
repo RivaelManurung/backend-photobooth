@@ -4,6 +4,7 @@ import (
 	"backendphotobooth/models"
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -23,7 +24,7 @@ func NewAnalyticsService(db *gorm.DB) *AnalyticsService {
 
 func (s *AnalyticsService) Track(ctx context.Context, event models.AnalyticsEvent) error {
 	if s == nil || s.db == nil {
-		return nil
+		return errors.New("analytics service is not initialized")
 	}
 	if event.CreatedAt.IsZero() {
 		event.CreatedAt = time.Now()
