@@ -43,6 +43,9 @@ func (ip *ImageProcessor) ProcessPhoto(photo *models.Photo, template *models.Tem
 
 	// Apply filter
 	img = ip.applyFilter(img, filter)
+	if img == nil {
+		return fmt.Errorf("filter application failed: returned nil image")
+	}
 
 	// Apply template overlay if exists
 	if template != nil && template.OverlayURL != "" {
@@ -83,6 +86,9 @@ func (ip *ImageProcessor) ProcessPhoto(photo *models.Photo, template *models.Tem
 
 // applyFilter applies image filter
 func (ip *ImageProcessor) applyFilter(img image.Image, filter string) image.Image {
+	if img == nil {
+		return nil
+	}
 	switch filter {
 	case "bw":
 		return imaging.Grayscale(img)
@@ -100,6 +106,9 @@ func (ip *ImageProcessor) applyFilter(img image.Image, filter string) image.Imag
 
 // applySepia applies sepia tone
 func (ip *ImageProcessor) applySepia(img image.Image) image.Image {
+	if img == nil || ip == nil {
+		return nil
+	}
 	bounds := img.Bounds()
 	sepia := image.NewRGBA(bounds)
 
@@ -107,19 +116,32 @@ func (ip *ImageProcessor) applySepia(img image.Image) image.Image {
 		for x := bounds.Min.X; x < bounds.Max.X; x++ {
 			r, g, b, a := img.At(x, y).RGBA()
 
-			// Convert to 8-bit
-			r8, g8, b8 := uint8(r>>8), uint8(g>>8), uint8(b>>8)
+			// Convert 16-bit color components to 8-bit float values
+			r8 := float64(r >> 8)
+			g8 := float64(g >> 8)
+			b8 := float64(b >> 8)
 
-			// Apply sepia formula
-			tr := uint8(float64(r8)*0.393 + float64(g8)*0.769 + float64(b8)*0.189)
-			tg := uint8(float64(r8)*0.349 + float64(g8)*0.686 + float64(b8)*0.168)
-			tb := uint8(float64(r8)*0.272 + float64(g8)*0.534 + float64(b8)*0.131)
+			// Apply sepia formula and clamp to [0, 255] to prevent uint8 overflow
+			tr := clampUint8(r8*0.393 + g8*0.769 + b8*0.189)
+			tg := clampUint8(r8*0.349 + g8*0.686 + b8*0.168)
+			tb := clampUint8(r8*0.272 + g8*0.534 + b8*0.131)
 
 			sepia.Set(x, y, color.RGBA{tr, tg, tb, uint8(a >> 8)})
 		}
 	}
 
 	return sepia
+}
+
+// clampUint8 clamps a float64 value to the valid uint8 range [0, 255].
+func clampUint8(v float64) uint8 {
+	if v < 0 {
+		return 0
+	}
+	if v > 255 {
+		return 255
+	}
+	return uint8(v)
 }
 
 // applyOverlay applies template overlay
