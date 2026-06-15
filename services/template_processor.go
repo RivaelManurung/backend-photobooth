@@ -39,6 +39,19 @@ func NewTemplateProcessor(outputDir string) *TemplateProcessor {
 
 // ApplyTemplate applies user photos to a template
 func (tp *TemplateProcessor) ApplyTemplate(template *models.Template, userPhotoPaths []string, metadata map[string]string) (string, error) {
+	if tp == nil {
+		return "", fmt.Errorf("template processor is not initialized")
+	}
+	if template == nil {
+		return "", fmt.Errorf("template is required")
+	}
+	if template.BackgroundURL == "" {
+		return "", fmt.Errorf("template background URL is required")
+	}
+	if template.Width <= 0 || template.Height <= 0 {
+		return "", fmt.Errorf("template dimensions must be positive")
+	}
+
 	// 1. Parse template configuration
 	var photoZones []models.PhotoZone
 	if err := json.Unmarshal([]byte(template.PhotoZones), &photoZones); err != nil {
@@ -455,6 +468,16 @@ func (tp *TemplateProcessor) findFont(family string) (string, error) {
 
 // GenerateThumbnail generates thumbnail from template background
 func (tp *TemplateProcessor) GenerateThumbnail(backgroundPath string, width, height int) (string, error) {
+	if tp == nil {
+		return "", fmt.Errorf("template processor is not initialized")
+	}
+	if backgroundPath == "" {
+		return "", fmt.Errorf("background path is required")
+	}
+	if width <= 0 || height <= 0 {
+		return "", fmt.Errorf("thumbnail dimensions must be positive")
+	}
+
 	img, err := tp.loadImage(backgroundPath)
 	if err != nil {
 		return "", err

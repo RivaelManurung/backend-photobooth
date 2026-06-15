@@ -27,6 +27,13 @@ func NewImageProcessor(storage *StorageService) *ImageProcessor {
 
 // ProcessPhoto processes a photo with template and filters
 func (ip *ImageProcessor) ProcessPhoto(photo *models.Photo, template *models.Template, filter string) error {
+	if ip == nil {
+		return fmt.Errorf("image processor is not initialized")
+	}
+	if photo == nil {
+		return fmt.Errorf("photo is required")
+	}
+
 	// Load original image
 	originalPath := filepath.Join(".", photo.StoragePath)
 	img, err := imaging.Open(originalPath)
@@ -38,7 +45,7 @@ func (ip *ImageProcessor) ProcessPhoto(photo *models.Photo, template *models.Tem
 	img = ip.applyFilter(img, filter)
 
 	// Apply template overlay if exists
-	if template.OverlayURL != "" {
+	if template != nil && template.OverlayURL != "" {
 		img, err = ip.applyOverlay(img, template.OverlayURL)
 		if err != nil {
 			return fmt.Errorf("failed to apply overlay: %w", err)
@@ -147,6 +154,9 @@ func (ip *ImageProcessor) addWatermark(img image.Image) image.Image {
 
 // CreatePhotoStrip creates a photo strip from multiple images
 func (ip *ImageProcessor) CreatePhotoStrip(photos []string, template *models.Template) (string, error) {
+	if ip == nil {
+		return "", fmt.Errorf("image processor is not initialized")
+	}
 	if len(photos) == 0 {
 		return "", fmt.Errorf("no photos provided")
 	}
@@ -208,6 +218,16 @@ func (ip *ImageProcessor) CreatePhotoStrip(photos []string, template *models.Tem
 
 // OptimizeImage optimizes image for web
 func (ip *ImageProcessor) OptimizeImage(inputPath, outputPath string, quality int) error {
+	if ip == nil {
+		return fmt.Errorf("image processor is not initialized")
+	}
+	if inputPath == "" {
+		return fmt.Errorf("input path is required")
+	}
+	if outputPath == "" {
+		return fmt.Errorf("output path is required")
+	}
+
 	img, err := imaging.Open(inputPath)
 	if err != nil {
 		return err
