@@ -168,11 +168,16 @@ func formatCurrency(amount float64) string {
 
 // SendBulkEmail sends email to multiple recipients
 func (s *EmailService) SendBulkEmail(recipients []string, subject, body string) error {
+	var failures []string
 	for _, recipient := range recipients {
 		if err := s.sendEmail(recipient, subject, body); err != nil {
 			// Log error but continue with other recipients
 			fmt.Printf("Failed to send email to %s: %v\n", recipient, err)
+			failures = append(failures, fmt.Sprintf("%s: %v", recipient, err))
 		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("bulk email had %d failure(s): %s", len(failures), strings.Join(failures, "; "))
 	}
 	return nil
 }
