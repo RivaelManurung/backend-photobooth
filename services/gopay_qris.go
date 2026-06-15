@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/skip2/go-qrcode"
@@ -266,9 +267,15 @@ func (s *GoPayQRISService) generateSignature(request GoPayQRISRequest) string {
 
 // generateSignatureFromMap generates signature from map
 func (s *GoPayQRISService) generateSignatureFromMap(data map[string]string) string {
+	keys := make([]string, 0, len(data))
+	for k := range data {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
 	str := ""
-	for k, v := range data {
-		str += k + "=" + v + "&"
+	for _, k := range keys {
+		str += k + "=" + data[k] + "&"
 	}
 	return s.generateHMAC(str)
 }
