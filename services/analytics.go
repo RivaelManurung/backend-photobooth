@@ -27,6 +27,7 @@ func NewAnalyticsService(db *gorm.DB) *AnalyticsService {
 var (
 	errAnalyticsNotInitialized = errors.New("analytics service is not initialized")
 	errContextRequired         = errors.New("context is required")
+	errInvalidDateRange        = errors.New("start date must be before or equal to end date")
 )
 
 func (s *AnalyticsService) Track(ctx context.Context, event models.AnalyticsEvent) error {
@@ -141,6 +142,10 @@ func (s *AnalyticsService) GetDailyStats(ctx context.Context, start, end time.Ti
 	start = time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
 	end = time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, time.UTC)
 
+	if start.After(end) {
+		return nil, errInvalidDateRange
+	}
+
 	type resultRow struct {
 		EventName string
 		Count     int64
@@ -170,6 +175,9 @@ func (s *AnalyticsService) GetDashboardStats(ctx context.Context, start, end tim
 	}
 	if ctx == nil {
 		return nil, errContextRequired
+	}
+	if start.After(end) {
+		return nil, errInvalidDateRange
 	}
 
 	var count int64
