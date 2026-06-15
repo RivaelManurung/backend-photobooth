@@ -106,24 +106,29 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 	}
 
 	// 3. Update local state with external transaction details
-	err = s.db.Model(qrisPayment).Updates(models.QRISPayment{
-		QRISString:         updatedQRIS.QRISString,
-		QRISImageURL:       updatedQRIS.QRISImageURL,
-		GoPayTransactionID: updatedQRIS.GoPayTransactionID,
-		GoPayMerchantID:    updatedQRIS.GoPayMerchantID,
-		GoPayTerminalID:    updatedQRIS.GoPayTerminalID,
-		Status:             "pending", // WAITING_PAYMENT
-		ExpiresAt:          updatedQRIS.ExpiresAt,
-		RawResponse:        updatedQRIS.RawResponse,
-	}).Error
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(qrisPayment).Updates(models.QRISPayment{
+			QRISString:         updatedQRIS.QRISString,
+			QRISImageURL:       updatedQRIS.QRISImageURL,
+			GoPayTransactionID: updatedQRIS.GoPayTransactionID,
+			GoPayMerchantID:    updatedQRIS.GoPayMerchantID,
+			GoPayTerminalID:    updatedQRIS.GoPayTerminalID,
+			Status:             "pending", // WAITING_PAYMENT
+			ExpiresAt:          updatedQRIS.ExpiresAt,
+			RawResponse:        updatedQRIS.RawResponse,
+		}).Error; err != nil {
+			return fmt.Errorf("failed to update payment record with gopay info: %w", err)
+		}
+
+		order.PaymentID = updatedQRIS.GoPayTransactionID
+		if err := tx.Save(&order).Error; err != nil {
+			return fmt.Errorf("failed to save order with payment ID: %w", err)
+		}
+		return nil
+	})
 
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to update payment record with gopay info: %w", err)
-	}
-
-	order.PaymentID = updatedQRIS.GoPayTransactionID
-	if err := s.db.Save(&order).Error; err != nil {
-		return nil, nil, fmt.Errorf("failed to save order with payment ID: %w", err)
+		return nil, nil, err
 	}
 
 	return &order, qrisPayment, nil
