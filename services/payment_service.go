@@ -120,9 +120,8 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 			return fmt.Errorf("failed to update payment record with gopay info: %w", err)
 		}
 
-		order.PaymentID = updatedQRIS.GoPayTransactionID
-		if err := tx.Save(&order).Error; err != nil {
-			return fmt.Errorf("failed to save order with payment ID: %w", err)
+		if err := tx.Model(&order).Update("payment_id", updatedQRIS.GoPayTransactionID).Error; err != nil {
+			return fmt.Errorf("failed to update order with payment ID: %w", err)
 		}
 		return nil
 	})
@@ -131,6 +130,7 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 		return nil, nil, err
 	}
 
+	order.PaymentID = updatedQRIS.GoPayTransactionID
 	return &order, qrisPayment, nil
 }
 
