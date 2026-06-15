@@ -107,15 +107,15 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 
 	// 3. Update local state with external transaction details
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(qrisPayment).Updates(models.QRISPayment{
-			QRISString:         updatedQRIS.QRISString,
-			QRISImageURL:       updatedQRIS.QRISImageURL,
-			GoPayTransactionID: updatedQRIS.GoPayTransactionID,
-			GoPayMerchantID:    updatedQRIS.GoPayMerchantID,
-			GoPayTerminalID:    updatedQRIS.GoPayTerminalID,
-			Status:             "pending", // WAITING_PAYMENT
-			ExpiresAt:          updatedQRIS.ExpiresAt,
-			RawResponse:        updatedQRIS.RawResponse,
+		if err := tx.Model(qrisPayment).Updates(map[string]interface{}{
+			"QRISString":         updatedQRIS.QRISString,
+			"QRISImageURL":       updatedQRIS.QRISImageURL,
+			"GoPayTransactionID": updatedQRIS.GoPayTransactionID,
+			"GoPayMerchantID":    updatedQRIS.GoPayMerchantID,
+			"GoPayTerminalID":    updatedQRIS.GoPayTerminalID,
+			"Status":             "pending", // WAITING_PAYMENT
+			"ExpiresAt":          updatedQRIS.ExpiresAt,
+			"RawResponse":        updatedQRIS.RawResponse,
 		}).Error; err != nil {
 			return fmt.Errorf("failed to update payment record with gopay info: %w", err)
 		}
