@@ -24,6 +24,7 @@ type GoPayQRISService struct {
 	secretKey   string
 	baseURL     string
 	callbackURL string
+	terminalID  string
 }
 
 // GoPayQRISRequest represents request to create QRIS
@@ -66,12 +67,17 @@ type GoPayCallbackData struct {
 }
 
 func NewGoPayQRISService(cfg *config.Config) *GoPayQRISService {
+	terminalID := os.Getenv("GOPAY_TERMINAL_ID")
+	if terminalID == "" {
+		terminalID = "TERMINAL-001"
+	}
 	return &GoPayQRISService{
 		config:      cfg,
 		merchantID:  cfg.Payment.GoPayMerchantID,
 		secretKey:   cfg.Payment.GoPaySecretKey,
 		baseURL:     cfg.Payment.GoPayBaseURL,
 		callbackURL: cfg.Payment.GoPayCallbackURL,
+		terminalID:  terminalID,
 	}
 }
 
@@ -80,7 +86,7 @@ func (s *GoPayQRISService) CreateQRIS(order *models.Order, user *models.User) (*
 	// Prepare request
 	request := GoPayQRISRequest{
 		MerchantID:    s.merchantID,
-		TerminalID:    "TERMINAL-001", // Your terminal ID
+		TerminalID:    s.terminalID,
 		Amount:        order.TotalAmount,
 		Currency:      "IDR",
 		OrderNumber:   order.OrderNumber,
