@@ -224,7 +224,7 @@ func (s *EmailService) loadTemplates() map[string]*EmailTemplate {
 	templates := make(map[string]*EmailTemplate)
 
 	// Welcome email template
-	welcomeTemplate := template.Must(template.New("welcome").Parse(`
+	welcomeTmpl, err := template.New("welcome").Parse(`
 		<!DOCTYPE html>
 		<html>
 		<head>
@@ -250,11 +250,15 @@ func (s *EmailService) loadTemplates() map[string]*EmailTemplate {
 			</div>
 		</body>
 		</html>
-	`))
+	`)
+	if err != nil {
+		log.Printf("failed to parse welcome email template: %v", err)
+		return templates
+	}
 
 	templates["welcome"] = &EmailTemplate{
 		Subject: "Welcome to Photo Booth!",
-		Body:    welcomeTemplate,
+		Body:    welcomeTmpl,
 	}
 
 	return templates
@@ -266,8 +270,15 @@ func (s *EmailService) LoadEmailTemplates() map[string]*EmailTemplate {
 		return nil
 	}
 	s.loadOnce.Do(func() {
-		s.templates = s.loadTemplates()
+		loaded := s.loadTemplates()
+		if loaded == nil {
+			loaded = make(map[string]*EmailTemplate)
+		}
+		s.templates = loaded
 	})
+	if s.templates == nil {
+		return nil
+	}
 	// Return a shallow copy to prevent callers from mutating the internal cache.
 	cpy := make(map[string]*EmailTemplate, len(s.templates))
 	for k, v := range s.templates {
@@ -289,6 +300,9 @@ func (s *EmailService) SendTemplatedEmail(to, templateName string, data interfac
 	}
 
 	templates := s.LoadEmailTemplates()
+	if templates == nil {
+		return fmt.Errorf("email templates are not available")
+	}
 	tmpl, exists := templates[templateName]
 	if !exists {
 		return fmt.Errorf("template %s not found", templateName)
