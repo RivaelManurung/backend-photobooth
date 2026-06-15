@@ -90,7 +90,10 @@ func (tp *TemplateProcessor) ApplyTemplate(template *models.Template, userPhotoP
 		}
 
 		// Process photo for this zone
-		processedPhoto := tp.processPhotoForZone(userPhoto, zone)
+		processedPhoto, err := tp.processPhotoForZone(userPhoto, zone)
+		if err != nil {
+			return "", fmt.Errorf("failed to process photo for zone %d: %w", i, err)
+		}
 
 		// Overlay on canvas
 		canvas = imaging.Paste(canvas, processedPhoto, image.Pt(int(zone.X), int(zone.Y)))
@@ -115,12 +118,12 @@ func (tp *TemplateProcessor) ApplyTemplate(template *models.Template, userPhotoP
 }
 
 // processPhotoForZone resizes and applies effects to photo for specific zone
-func (tp *TemplateProcessor) processPhotoForZone(photo image.Image, zone models.PhotoZone) image.Image {
+func (tp *TemplateProcessor) processPhotoForZone(photo image.Image, zone models.PhotoZone) (image.Image, error) {
 	if zone.Width <= 0 || zone.Height <= 0 {
-		return image.NewRGBA(image.Rect(0, 0, 0, 0))
+		return image.NewRGBA(image.Rect(0, 0, 0, 0)), nil
 	}
 	if photo == nil {
-		return image.NewRGBA(image.Rect(0, 0, int(zone.Width), int(zone.Height)))
+		return image.NewRGBA(image.Rect(0, 0, int(zone.Width), int(zone.Height))), nil
 	}
 
 	// 1. Resize to fit zone
@@ -139,7 +142,10 @@ func (tp *TemplateProcessor) processPhotoForZone(photo image.Image, zone models.
 
 	// 4. Apply border
 	if zone.Border.Width > 0 {
-		bordered := tp.addBorder(resized, zone.Border)
+		bordered, err := tp.addBorder(resized, zone.Border)
+		if err != nil {
+			return nil, fmt.Errorf("failed to apply border: %w", err)
+		}
 		resized = imaging.Clone(bordered)
 	}
 
@@ -155,7 +161,7 @@ func (tp *TemplateProcessor) processPhotoForZone(photo image.Image, zone models.
 		resized = imaging.Clone(opaque)
 	}
 
-	return resized
+	return resized, nil
 }
 
 // addTextElements adds text to the canvas
@@ -181,7 +187,10 @@ func (tp *TemplateProcessor) addTextElements(canvas image.Image, textElements []
 		}
 
 		// Set color
-		c := tp.hexToColor(elem.Font.Color)
+		c, err := tp.hexToColor(elem.Font.Color)
+		if err != nil {
+			return nil, fmt.Errorf("invalid font color %q for text element %q: %w", elem.Font.Color, content, err)
+		}
 		dc.SetColor(c)
 
 		// Draw text
@@ -231,22 +240,27 @@ func (tp *TemplateProcessor) roundCorners(img image.Image, radius int) image.Ima
 }
 
 // addBorder adds border to image
-func (tp *TemplateProcessor) addBorder(img image.Image, border models.Border) image.Image {
+func (tp *TemplateProcessor) addBorder(img image.Image, border models.Border) (image.Image, error) {
 	if img == nil {
-		return nil
+		return nil, fmt.Errorf("image is required")
 	}
 	if border.Width <= 0 {
-		return img
+		return img, nil
 	}
 
 	bounds := img.Bounds()
 	newWidth := bounds.Dx() + border.Width*2
 	newHeight := bounds.Dy() + border.Width*2
 
-	bordered := imaging.New(newWidth, newHeight, tp.hexToColor(border.Color))
+	borderColor, err := tp.hexToColor(border.Color)
+	if err != nil {
+		return nil, fmt.Errorf("invalid border color %q: %w", border.Color, err)
+	}
+
+	bordered := imaging.New(newWidth, newHeight, borderColor)
 	bordered = imaging.Paste(bordered, img, image.Pt(border.Width, border.Width))
 
-	return bordered
+	return bordered, nil
 }
 
 // addShadow adds drop shadow to image
@@ -354,25 +368,32 @@ func (tp *TemplateProcessor) replaceVariables(content string, metadata map[strin
 	return content
 }
 
-// hexToColor converts hex color to color.Color
-func (tp *TemplateProcessor) hexToColor(hex string) color.Color {
+// hexToColor converts hex color to color.Color.
+// Supported formats are "#RGB" and "#RRGGBB". It returns an error for empty,
+// malformed, or unsupported input instead of silently falling back to black.
+func (tp *TemplateProcessor) hexToColor(hex string) (color.Color, error) {
 	hex = strings.TrimSpace(hex)
+	if hex == "" {
+		return nil, fmt.Errorf("color hex string is empty")
+	}
 
 	var r, g, b uint8
 
 	if len(hex) == 7 && hex[0] == '#' {
 		if _, err := fmt.Sscanf(hex, "#%02x%02x%02x", &r, &g, &b); err == nil {
-			return color.RGBA{R: r, G: g, B: b, A: 255}
+			return color.RGBA{R: r, G: g, B: b, A: 255}, nil
 		}
+		return nil, fmt.Errorf("invalid 6-digit hex color %q", hex)
 	}
 
 	if len(hex) == 4 && hex[0] == '#' {
 		if _, err := fmt.Sscanf(hex, "#%1x%1x%1x", &r, &g, &b); err == nil {
-			return color.RGBA{R: r * 17, G: g * 17, B: b * 17, A: 255}
+			return color.RGBA{R: r * 17, G: g * 17, B: b * 17, A: 255}, nil
 		}
+		return nil, fmt.Errorf("invalid 3-digit hex color %q", hex)
 	}
 
-	return color.RGBA{R: 0, G: 0, B: 0, A: 255}
+	return nil, fmt.Errorf("unsupported hex color format %q (expected #RGB or #RRGGBB)", hex)
 }
 
 // findFont searches for a usable font file on the system, caches the result,
