@@ -116,6 +116,13 @@ func (tp *TemplateProcessor) ApplyTemplate(template *models.Template, userPhotoP
 
 // processPhotoForZone resizes and applies effects to photo for specific zone
 func (tp *TemplateProcessor) processPhotoForZone(photo image.Image, zone models.PhotoZone) image.Image {
+	if zone.Width <= 0 || zone.Height <= 0 {
+		return image.NewRGBA(image.Rect(0, 0, 0, 0))
+	}
+	if photo == nil {
+		return image.NewRGBA(image.Rect(0, 0, int(zone.Width), int(zone.Height)))
+	}
+
 	// 1. Resize to fit zone
 	resized := imaging.Fill(photo, int(zone.Width), int(zone.Height), imaging.Center, imaging.Lanczos)
 
@@ -193,14 +200,29 @@ func (tp *TemplateProcessor) addTextElements(canvas image.Image, textElements []
 
 // roundCorners applies rounded corners to image
 func (tp *TemplateProcessor) roundCorners(img image.Image, radius int) image.Image {
+	if img == nil {
+		return nil
+	}
+	if radius <= 0 {
+		return img
+	}
+
 	bounds := img.Bounds()
+	if bounds.Empty() {
+		return image.NewRGBA(image.Rect(0, 0, 0, 0))
+	}
+
 	mask := image.NewAlpha(bounds)
 
 	dc := gg.NewContext(bounds.Dx(), bounds.Dy())
 	dc.DrawRoundedRectangle(0, 0, float64(bounds.Dx()), float64(bounds.Dy()), float64(radius))
 	dc.Fill()
 
-	draw.DrawMask(mask, bounds, dc.Image(), image.Point{}, dc.Image(), image.Point{}, draw.Over)
+	// Copy the alpha channel from the rendered rounded rectangle into the
+	// dedicated alpha mask. Using draw.DrawMask with dc.Image() as both
+	// source and mask squares alpha values at anti-aliased edges, causing
+	// incorrect feathering. draw.Draw extracts the alpha correctly.
+	draw.Draw(mask, bounds, dc.Image(), image.Point{}, draw.Src)
 
 	result := image.NewRGBA(bounds)
 	draw.DrawMask(result, bounds, img, image.Point{}, mask, image.Point{}, draw.Over)
@@ -210,6 +232,13 @@ func (tp *TemplateProcessor) roundCorners(img image.Image, radius int) image.Ima
 
 // addBorder adds border to image
 func (tp *TemplateProcessor) addBorder(img image.Image, border models.Border) image.Image {
+	if img == nil {
+		return nil
+	}
+	if border.Width <= 0 {
+		return img
+	}
+
 	bounds := img.Bounds()
 	newWidth := bounds.Dx() + border.Width*2
 	newHeight := bounds.Dy() + border.Width*2
@@ -222,6 +251,19 @@ func (tp *TemplateProcessor) addBorder(img image.Image, border models.Border) im
 
 // addShadow adds drop shadow to image
 func (tp *TemplateProcessor) addShadow(img image.Image, offsetX, offsetY, blur int) image.Image {
+	if img == nil {
+		return nil
+	}
+	if blur < 0 {
+		blur = 0
+	}
+	if offsetX < 0 {
+		offsetX = 0
+	}
+	if offsetY < 0 {
+		offsetY = 0
+	}
+
 	bounds := img.Bounds()
 	shadow := imaging.New(bounds.Dx()+offsetX+blur*2, bounds.Dy()+offsetY+blur*2, color.Transparent)
 
@@ -240,6 +282,16 @@ func (tp *TemplateProcessor) addShadow(img image.Image, offsetX, offsetY, blur i
 
 // adjustOpacity adjusts image opacity
 func (tp *TemplateProcessor) adjustOpacity(img image.Image, opacity float64) image.Image {
+	if img == nil {
+		return nil
+	}
+	if opacity <= 0 {
+		return image.NewRGBA(img.Bounds())
+	}
+	if opacity >= 1 {
+		return img
+	}
+
 	bounds := img.Bounds()
 	result := image.NewRGBA(bounds)
 
@@ -304,13 +356,23 @@ func (tp *TemplateProcessor) replaceVariables(content string, metadata map[strin
 
 // hexToColor converts hex color to color.Color
 func (tp *TemplateProcessor) hexToColor(hex string) color.Color {
+	hex = strings.TrimSpace(hex)
+
 	var r, g, b uint8
 
 	if len(hex) == 7 && hex[0] == '#' {
-		_, _ = fmt.Sscanf(hex, "#%02x%02x%02x", &r, &g, &b)
+		if _, err := fmt.Sscanf(hex, "#%02x%02x%02x", &r, &g, &b); err == nil {
+			return color.RGBA{R: r, G: g, B: b, A: 255}
+		}
 	}
 
-	return color.RGBA{R: r, G: g, B: b, A: 255}
+	if len(hex) == 4 && hex[0] == '#' {
+		if _, err := fmt.Sscanf(hex, "#%1x%1x%1x", &r, &g, &b); err == nil {
+			return color.RGBA{R: r * 17, G: g * 17, B: b * 17, A: 255}
+		}
+	}
+
+	return color.RGBA{R: 0, G: 0, B: 0, A: 255}
 }
 
 // findFont searches for a usable font file on the system, caches the result,
