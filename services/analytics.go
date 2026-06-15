@@ -65,6 +65,12 @@ func (s *AnalyticsService) TrackWithMetadata(ctx context.Context, eventName stri
 	})
 }
 
+// AggregateDailyStats computes per-event counts and unique-actor counts for
+// the supplied calendar day and persists them into DailyAnalyticsStat.
+//
+// The operation is idempotent: existing stats for the day are replaced so
+// that re-aggregation never duplicates data. It runs inside a database
+// transaction and normalizes the input date to UTC midnight.
 func (s *AnalyticsService) AggregateDailyStats(ctx context.Context, date time.Time) error {
 	if s == nil || s.db == nil {
 		return errAnalyticsNotInitialized
@@ -72,9 +78,90 @@ func (s *AnalyticsService) AggregateDailyStats(ctx context.Context, date time.Ti
 	if ctx == nil {
 		return errContextRequired
 	}
-	// Raw events are stored first. Aggregation is intentionally conservative and
-	// can be expanded without changing event ingestion.
-	return nil
+	if date.IsZero() {
+		return errors.New("date is required")
+	}
+
+	// Normalize to UTC midnight for deterministic boundaries.
+	startOfDay := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)
+	endOfDay := startOfDay.Add(24 * time.Hour)
+
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Remove any previously aggregated rows for this day so the operation
+		// is safely repeatable.
+		if err := tx.Where("date = ?", startOfDay).Delete(&models.DailyAnalyticsStat{}).Error; err != nil {
+			return fmt.Errorf("clear existing daily stats: %w", err)
+		}
+
+		// Aggregate raw events for the day.
+		type aggregationRow struct {
+			EventName    string
+			Count        int64
+			UniqueActors int64
+		}
+
+		var rows []aggregationRow
+		if err := tx.Model(&models.AnalyticsEvent{}).
+			Select("event_name, COUNT(*) as count, COUNT(DISTINCT actor_user_id) as unique_actors").
+			Where("created_at >= ? AND created_at < ?", startOfDay, endOfDay).
+			Group("event_name").
+			Scan(&rows).Error; err != nil {
+			return fmt.Errorf("aggregate daily events: %w", err)
+		}
+
+		// Insert the aggregated rows.
+		for _, r := range rows {
+			stat := models.DailyAnalyticsStat{
+				Date:         startOfDay,
+				EventName:    r.EventName,
+				Count:        r.Count,
+				UniqueActors: r.UniqueActors,
+			}
+			if err := tx.Create(&stat).Error; err != nil {
+				return fmt.Errorf("insert daily stat for %s: %w", r.EventName, err)
+			}
+		}
+
+		return nil
+	})
+}
+
+// GetDailyStats returns per-event aggregated counts for the inclusive date
+// range [start, end] using the pre-computed DailyAnalyticsStat table.
+// If no aggregated data exists the map will be empty.
+func (s *AnalyticsService) GetDailyStats(ctx context.Context, start, end time.Time) (map[string]int64, error) {
+	if s == nil || s.db == nil {
+		return nil, errAnalyticsNotInitialized
+	}
+	if ctx == nil {
+		return nil, errContextRequired
+	}
+
+	// Normalize to midnight so that we match the aggregated rows.
+	start = time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
+	end = time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, time.UTC)
+
+	type resultRow struct {
+		EventName string
+		Count     int64
+	}
+
+	var rows []resultRow
+	err := s.db.WithContext(ctx).
+		Model(&models.DailyAnalyticsStat{}).
+		Select("event_name, SUM(count) as count").
+		Where("date BETWEEN ? AND ?", start, end).
+		Group("event_name").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("query daily stats: %w", err)
+	}
+
+	stats := make(map[string]int64, len(rows))
+	for _, r := range rows {
+		stats[r.EventName] = r.Count
+	}
+	return stats, nil
 }
 
 func (s *AnalyticsService) GetDashboardStats(ctx context.Context, start, end time.Time) (map[string]int64, error) {
