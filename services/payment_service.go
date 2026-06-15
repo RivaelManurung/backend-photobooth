@@ -23,17 +23,37 @@ func NewPaymentService(db *gorm.DB, qris *GoPayQRISService, sessionService *Sess
 }
 
 func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billingPeriod, ip, userAgent string) (*models.Order, *models.QRISPayment, error) {
+	if s.db == nil {
+		return nil, nil, fmt.Errorf("database connection is not available")
+	}
+	if s.qrisService == nil {
+		return nil, nil, fmt.Errorf("QRIS service is not initialized")
+	}
+	if user == nil || user.ID == 0 {
+		return nil, nil, fmt.Errorf("valid user is required")
+	}
+	if plan == "" || billingPeriod == "" {
+		return nil, nil, fmt.Errorf("plan and billing period are required")
+	}
+
+	pricing, err := calculateSubscriptionPrice(plan, billingPeriod)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid subscription pricing: %w", err)
+	}
+
 	var order models.Order
 	var qrisPayment *models.QRISPayment
 
 	// 1. Transaction for local state creation
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		pricing, err := calculateSubscriptionPrice(plan, billingPeriod)
-		if err != nil {
-			return err
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		startDate := time.Now()
+		var endDate time.Time
+		if billingPeriod == "monthly" {
+			endDate = startDate.AddDate(0, 1, 0)
+		} else {
+			endDate = startDate.AddDate(1, 0, 0)
 		}
 
-		// Create order
 		order = models.Order{
 			UserID:           user.ID,
 			OrderNumber:      models.GenerateOrderNumber(),
@@ -47,23 +67,14 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 			PaymentProvider:  "gopay",
 			SubscriptionPlan: plan,
 			BillingPeriod:    billingPeriod,
+			StartDate:        &startDate,
+			EndDate:          &endDate,
 		}
-
-		startDate := time.Now()
-		var endDate time.Time
-		if billingPeriod == "monthly" {
-			endDate = startDate.AddDate(0, 1, 0)
-		} else {
-			endDate = startDate.AddDate(1, 0, 0)
-		}
-		order.StartDate = &startDate
-		order.EndDate = &endDate
 
 		if err := tx.Create(&order).Error; err != nil {
 			return fmt.Errorf("failed to create order: %w", err)
 		}
 
-		// Create initiated payment attempt
 		qrisPayment = &models.QRISPayment{
 			OrderID:       order.ID,
 			Amount:        order.TotalAmount,
@@ -89,19 +100,26 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 	// 2. Call external GoPay QRIS (outside transaction to avoid long-held locks)
 	updatedQRIS, err := s.qrisService.CreateQRIS(&order, user)
 	if err != nil {
-		// Mark payment attempt as FAILED
-		txErr := s.db.Transaction(func(tx *gorm.DB) error {
-			if dbErr := tx.Model(qrisPayment).Update("status", "failed").Error; dbErr != nil {
-				return fmt.Errorf("failed to update payment status: %w", dbErr)
-			}
-			if dbErr := order.MarkAsFailed(tx, err.Error()); dbErr != nil {
-				return fmt.Errorf("failed to update order status: %w", dbErr)
-			}
-			return nil
-		})
-		if txErr != nil {
-			return nil, nil, fmt.Errorf("failed to create QRIS: %w; %v", err, txErr)
+		// Record failure reason, capping length to avoid DB column overflow.
+		failureReason := err.Error()
+		const maxFailureReasonLen = 255
+		if len(failureReason) > maxFailureReasonLen {
+			failureReason = failureReason[:maxFailureReasonLen]
 		}
+
+		// Mark payment attempt as FAILED independently. This must survive even if
+		// the order-status update fails, so we do not wrap both in a single
+		// transaction.
+		if dbErr := s.db.Model(qrisPayment).Update("status", "failed").Error; dbErr != nil {
+			return nil, nil, fmt.Errorf("failed to create QRIS: %w; failed to update payment status: %v", err, dbErr)
+		}
+
+		// Mark order as failed. The error is explicitly checked so the order is
+		// not left in pending state while the payment is failed.
+		if dbErr := order.MarkAsFailed(s.db, failureReason); dbErr != nil {
+			return nil, nil, fmt.Errorf("failed to create QRIS: %w; failed to update order status: %v", err, dbErr)
+		}
+
 		return nil, nil, fmt.Errorf("failed to create QRIS: %w", err)
 	}
 
@@ -131,9 +149,6 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 	}
 
 	order.PaymentID = updatedQRIS.GoPayTransactionID
-	if err := s.db.Save(&order).Error; err != nil {
-		return nil, nil, fmt.Errorf("failed to save order: %w", err)
-	}
 	return &order, qrisPayment, nil
 }
 
