@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"backendphotobooth/models"
@@ -22,6 +23,8 @@ import (
 
 type TemplateProcessor struct {
 	outputDir string
+	fontCache map[string]string
+	fontMu    sync.RWMutex
 }
 
 func NewTemplateProcessor(outputDir string) *TemplateProcessor {
@@ -30,6 +33,7 @@ func NewTemplateProcessor(outputDir string) *TemplateProcessor {
 
 	return &TemplateProcessor{
 		outputDir: outputDir,
+		fontCache: make(map[string]string),
 	}
 }
 
@@ -81,7 +85,10 @@ func (tp *TemplateProcessor) ApplyTemplate(template *models.Template, userPhotoP
 
 	// 6. Add text elements
 	if len(textElements) > 0 {
-		canvasWithText := tp.addTextElements(canvas, textElements, metadata)
+		canvasWithText, err := tp.addTextElements(canvas, textElements, metadata)
+		if err != nil {
+			return "", fmt.Errorf("failed to add text elements: %w", err)
+		}
 		canvas = imaging.Clone(canvasWithText)
 	}
 
@@ -132,16 +139,25 @@ func (tp *TemplateProcessor) processPhotoForZone(photo image.Image, zone models.
 }
 
 // addTextElements adds text to the canvas
-func (tp *TemplateProcessor) addTextElements(canvas image.Image, textElements []models.TextElement, metadata map[string]string) image.Image {
+func (tp *TemplateProcessor) addTextElements(canvas image.Image, textElements []models.TextElement, metadata map[string]string) (image.Image, error) {
 	dc := gg.NewContextForImage(canvas)
 
 	for _, elem := range textElements {
 		// Replace variables in content
 		content := tp.replaceVariables(elem.Content, metadata)
+		if strings.TrimSpace(content) == "" {
+			continue
+		}
+
+		// Resolve font path
+		fontPath, err := tp.findFont(elem.Font.Family)
+		if err != nil {
+			return nil, fmt.Errorf("cannot resolve font for family %q (content: %q): %w", elem.Font.Family, content, err)
+		}
 
 		// Load font
-		if err := dc.LoadFontFace(tp.getFontPath(elem.Font.Family), float64(elem.Font.Size)); err != nil {
-			continue
+		if err := dc.LoadFontFace(fontPath, float64(elem.Font.Size)); err != nil {
+			return nil, fmt.Errorf("cannot load font face %q for text element %q: %w", fontPath, content, err)
 		}
 
 		// Set color
@@ -159,7 +175,7 @@ func (tp *TemplateProcessor) addTextElements(canvas image.Image, textElements []
 		}
 	}
 
-	return dc.Image()
+	return dc.Image(), nil
 }
 
 // roundCorners applies rounded corners to image
@@ -284,75 +300,157 @@ func (tp *TemplateProcessor) hexToColor(hex string) color.Color {
 	return color.RGBA{R: r, G: g, B: b, A: 255}
 }
 
-// getFontPath returns path to font file
-func (tp *TemplateProcessor) getFontPath(family string) string {
-	// Candidate paths for each font family
-	fontCandidates := map[string][]string{
+// findFont searches for a usable font file on the system, caches the result,
+// and returns an error if no font can be found.
+func (tp *TemplateProcessor) findFont(family string) (string, error) {
+	tp.fontMu.RLock()
+	cached, ok := tp.fontCache[family]
+	tp.fontMu.RUnlock()
+	if ok {
+		if cached == "" {
+			return "", fmt.Errorf("font not found for family %q", family)
+		}
+		return cached, nil
+	}
+
+	// Fast path: known exact paths for common families.
+	candidates := map[string][]string{
 		"Geist": {
 			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 			"/usr/share/fonts/TTF/DejaVuSans.ttf",
 			"/usr/share/fonts/dejavu/DejaVuSans.ttf",
 			"/usr/local/share/fonts/DejaVuSans.ttf",
+			"/System/Library/Fonts/Helvetica.ttc",
+			"/Library/Fonts/Arial.ttf",
+			`C:\Windows\Fonts\arial.ttf`,
 		},
 		"Arial": {
 			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 			"/usr/share/fonts/TTF/DejaVuSans.ttf",
 			"/usr/share/fonts/dejavu/DejaVuSans.ttf",
 			"/usr/local/share/fonts/DejaVuSans.ttf",
+			"/System/Library/Fonts/Helvetica.ttc",
+			"/Library/Fonts/Arial.ttf",
+			`C:\Windows\Fonts\arial.ttf`,
 		},
 		"Helvetica": {
 			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 			"/usr/share/fonts/TTF/DejaVuSans.ttf",
 			"/usr/share/fonts/dejavu/DejaVuSans.ttf",
 			"/usr/local/share/fonts/DejaVuSans.ttf",
+			"/System/Library/Fonts/Helvetica.ttc",
+			"/Library/Fonts/Arial.ttf",
+			`C:\Windows\Fonts\arial.ttf`,
 		},
 		"Times": {
 			"/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
 			"/usr/share/fonts/TTF/DejaVuSerif.ttf",
 			"/usr/share/fonts/dejavu/DejaVuSerif.ttf",
 			"/usr/local/share/fonts/DejaVuSerif.ttf",
+			"/System/Library/Fonts/Times.ttc",
+			"/Library/Fonts/Times New Roman.ttf",
+			`C:\Windows\Fonts\times.ttf`,
 		},
 	}
 
-	candidates, ok := fontCandidates[family]
-	if !ok {
-		candidates = fontCandidates["Geist"]
+	paths := candidates[family]
+	if paths == nil {
+		paths = candidates["Geist"]
 	}
 
-	// Return first candidate that exists
-	for _, path := range candidates {
-		if _, err := os.Stat(path); err == nil {
-			return path
+	for _, p := range paths {
+		if _, err := os.Stat(p); err == nil {
+			tp.fontMu.Lock()
+			tp.fontCache[family] = p
+			tp.fontMu.Unlock()
+			return p, nil
 		}
 	}
 
-	// Last resort: search common directories for known fallback fonts
-	commonDirs := []string{
+	// Slow path: scan common system font directories.
+	dirs := []string{
 		"/usr/share/fonts/truetype/dejavu/",
 		"/usr/share/fonts/TTF/",
 		"/usr/share/fonts/dejavu/",
 		"/usr/local/share/fonts/",
+		"/usr/share/fonts/truetype/liberation/",
+		"/usr/share/fonts/truetype/freefont/",
+		"/usr/share/fonts/truetype/noto/",
+		"/usr/share/fonts/truetype/msttcorefonts/",
+		"/System/Library/Fonts/",
+		"/Library/Fonts/",
+		`C:\Windows\Fonts\`,
 	}
-	fallbackNames := []string{
-		"DejaVuSans.ttf", "DejaVuSerif.ttf",
-		"FreeSans.ttf", "FreeSerif.ttf",
-		"LiberationSans-Regular.ttf", "LiberationSerif-Regular.ttf",
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, ".fonts"))
+		dirs = append(dirs, filepath.Join(home, "Library", "Fonts"))
 	}
 
-	for _, dir := range commonDirs {
-		for _, name := range fallbackNames {
-			path := filepath.Join(dir, name)
-			if _, err := os.Stat(path); err == nil {
-				return path
+	patterns := map[string][]string{
+		"Geist":     {"DejaVuSans", "FreeSans", "LiberationSans", "NotoSans", "Arial", "Helvetica"},
+		"Arial":     {"DejaVuSans", "FreeSans", "LiberationSans", "NotoSans", "Arial", "Helvetica"},
+		"Helvetica": {"DejaVuSans", "FreeSans", "LiberationSans", "NotoSans", "Arial", "Helvetica"},
+		"Times":     {"DejaVuSerif", "FreeSerif", "LiberationSerif", "NotoSerif", "Times"},
+	}
+	searchPatterns := patterns[family]
+	if searchPatterns == nil {
+		searchPatterns = patterns["Geist"]
+	}
+
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			ext := strings.ToLower(filepath.Ext(name))
+			if ext != ".ttf" && ext != ".ttc" && ext != ".otf" {
+				continue
+			}
+			lowerName := strings.ToLower(name)
+			for _, pattern := range searchPatterns {
+				if strings.Contains(lowerName, strings.ToLower(pattern)) {
+					p := filepath.Join(dir, name)
+					tp.fontMu.Lock()
+					tp.fontCache[family] = p
+					tp.fontMu.Unlock()
+					return p, nil
+				}
 			}
 		}
 	}
 
-	// Default to first candidate even if missing, letting LoadFontFace report the error
-	if len(candidates) > 0 {
-		return candidates[0]
+	// Last resort: any usable font file in the searched directories.
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			ext := strings.ToLower(filepath.Ext(name))
+			if ext != ".ttf" && ext != ".ttc" && ext != ".otf" {
+				continue
+			}
+			p := filepath.Join(dir, name)
+			tp.fontMu.Lock()
+			tp.fontCache[family] = p
+			tp.fontMu.Unlock()
+			return p, nil
+		}
 	}
-	return ""
+
+	tp.fontMu.Lock()
+	tp.fontCache[family] = ""
+	tp.fontMu.Unlock()
+	return "", fmt.Errorf("no usable system font found for family %q", family)
 }
 
 // GenerateThumbnail generates thumbnail from template background
