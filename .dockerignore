@@ -1,0 +1,14 @@
+.git
+.air.toml
+*.exe
+*.test
+bin/
+tmp/
+node_modules/
+.env
+.env.*
+!.env.example
+uploads/
+coverage/
+*.md
+!README.md
