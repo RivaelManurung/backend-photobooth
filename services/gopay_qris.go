@@ -111,8 +111,7 @@ func (s *GoPayQRISService) CreateQRIS(order *models.Order, user *models.User) (*
 	// Generate QR code image
 	qrImageURL, err := s.generateQRCodeImage(goPayResponse.QRISString, order.OrderNumber)
 	if err != nil {
-		// Log error but continue - we still have the QRIS string
-		fmt.Printf("Failed to generate QR image: %v\n", err)
+		return nil, fmt.Errorf("failed to generate QR image: %w", err)
 	}
 
 	// Parse expiry time
