@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/skip2/go-qrcode"
@@ -122,13 +123,9 @@ func (s *GoPayQRISService) CreateQRIS(order *models.Order, user *models.User) (*
 	}
 
 	// Parse expiry time
-	expiresAt, err := time.Parse(time.RFC3339, goPayResponse.ExpiresAt)
+	expiresAt, err := parseGoPayTime(goPayResponse.ExpiresAt)
 	if err != nil {
-		if goPayResponse.ExpiresAt == "" {
-			expiresAt = time.Now().Add(15 * time.Minute)
-		} else {
-			return nil, fmt.Errorf("failed to parse expiry time: %w", err)
-		}
+		return nil, fmt.Errorf("failed to parse GoPay expiry time: %w", err)
 	}
 
 	// Create QRIS payment record
@@ -329,4 +326,53 @@ func (s *GoPayQRISService) SimulatePayment(transactionID string) (*GoPayCallback
 		Status:        "success",
 		PaidAt:        time.Now().Format(time.RFC3339),
 	}, nil
+}
+
+// parseGoPayTime parses a timestamp returned by GoPay using multiple common
+// formats. It returns an error for empty or unparseable values, and validates
+// that the resulting time is not in the past (with 1 minute of clock skew).
+func parseGoPayTime(value string) (time.Time, error) {
+	if value == "" {
+		return time.Time{}, fmt.Errorf("timestamp is empty")
+	}
+
+	formats := []string{
+		time.RFC3339,
+		time.RFC3339Nano,
+		"2006-01-02T15:04:05Z",
+		"2006-01-02 15:04:05",
+		"2006-01-02T15:04:05-07:00",
+		"2006-01-02 15:04:05 -07:00",
+		"2006-01-02 15:04:05 MST",
+		time.RFC1123,
+		time.RFC1123Z,
+	}
+
+	now := time.Now()
+	skewThreshold := now.Add(-1 * time.Minute)
+
+	for _, f := range formats {
+		if t, err := time.Parse(f, value); err == nil {
+			if t.Before(skewThreshold) {
+				return time.Time{}, fmt.Errorf("timestamp %s is in the past", t.Format(time.RFC3339))
+			}
+			return t, nil
+		}
+	}
+
+	// Try Unix timestamp (seconds or milliseconds)
+	if sec, err := strconv.ParseInt(value, 10, 64); err == nil {
+		var t time.Time
+		if sec > 1e12 {
+			t = time.Unix(sec/1000, (sec%1000)*1000000)
+		} else {
+			t = time.Unix(sec, 0)
+		}
+		if t.Before(skewThreshold) {
+			return time.Time{}, fmt.Errorf("timestamp %s is in the past", t.Format(time.RFC3339))
+		}
+		return t, nil
+	}
+
+	return time.Time{}, fmt.Errorf("unable to parse timestamp %q", value)
 }
