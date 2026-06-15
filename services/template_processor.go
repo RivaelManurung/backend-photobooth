@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"backendphotobooth/models"
@@ -255,26 +256,18 @@ func (tp *TemplateProcessor) saveImage(img image.Image, path string) error {
 // replaceVariables replaces template variables with actual values
 func (tp *TemplateProcessor) replaceVariables(content string, metadata map[string]string) string {
 	// Replace {{date}} with current date
-	if content == "{{date}}" {
-		return time.Now().Format("2006-01-02")
-	}
+	content = strings.ReplaceAll(content, "{{date}}", time.Now().Format("2006-01-02"))
 
 	// Replace {{time}} with current time
-	if content == "{{time}}" {
-		return time.Now().Format("15:04:05")
-	}
+	content = strings.ReplaceAll(content, "{{time}}", time.Now().Format("15:04:05"))
 
 	// Replace {{datetime}} with current datetime
-	if content == "{{datetime}}" {
-		return time.Now().Format("2006-01-02 15:04:05")
-	}
+	content = strings.ReplaceAll(content, "{{datetime}}", time.Now().Format("2006-01-02 15:04:05"))
 
 	// Replace custom metadata
 	for key, value := range metadata {
 		placeholder := fmt.Sprintf("{{%s}}", key)
-		if content == placeholder {
-			return value
-		}
+		content = strings.ReplaceAll(content, placeholder, value)
 	}
 
 	return content
