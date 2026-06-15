@@ -84,11 +84,20 @@ func (r *RedisService) Get(ctx context.Context, key string, dest interface{}) er
 
 // Delete removes a key
 func (r *RedisService) Delete(ctx context.Context, key string) error {
+	if r == nil || r.client == nil {
+		return fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return fmt.Errorf("key is required")
+	}
 	return r.client.Del(ctx, key).Err()
 }
 
 // Exists checks if key exists
 func (r *RedisService) Exists(ctx context.Context, key string) bool {
+	if r == nil || r.client == nil {
+		return false
+	}
 	result, err := r.client.Exists(ctx, key).Result()
 	return err == nil && result > 0
 }
@@ -178,15 +187,51 @@ func (r *RedisService) GetOrSet(ctx context.Context, key string, dest interface{
 	return json.Unmarshal(jsonValue, dest)
 }
 
-// InvalidatePattern deletes all keys matching pattern
+// InvalidatePattern deletes all keys matching pattern using SCAN with proper
+// pagination and batch deletion. It iterates until the cursor returns to 0,
+// ensuring no matching keys are left behind.
 func (r *RedisService) InvalidatePattern(ctx context.Context, pattern string) error {
-	iter := r.client.Scan(ctx, 0, pattern, 0).Iterator()
-	for iter.Next(ctx) {
-		if err := r.client.Del(ctx, iter.Val()).Err(); err != nil {
-			return err
+	if r == nil || r.client == nil {
+		return fmt.Errorf("redis is not configured")
+	}
+	if pattern == "" {
+		return fmt.Errorf("pattern is required")
+	}
+
+	const batchSize = 100
+	var cursor uint64
+	var keys []string
+	var firstDelErr error
+	deletedCount := 0
+
+	for {
+		var err error
+		keys, cursor, err = r.client.Scan(ctx, cursor, pattern, batchSize).Result()
+		if err != nil {
+			return fmt.Errorf("scan failed for pattern %q: %w", pattern, err)
+		}
+
+		if len(keys) > 0 {
+			if err := r.client.Del(ctx, keys...).Err(); err != nil {
+				if firstDelErr == nil {
+					firstDelErr = err
+				}
+				// Continue scanning and deleting remaining keys rather than
+				// aborting halfway and leaving the cache partially invalid.
+			} else {
+				deletedCount += len(keys)
+			}
+		}
+
+		if cursor == 0 {
+			break
 		}
 	}
-	return iter.Err()
+
+	if firstDelErr != nil {
+		return fmt.Errorf("failed to delete some keys during pattern invalidation (deleted %d): %w", deletedCount, firstDelErr)
+	}
+	return nil
 }
 
 // SetHash stores a hash
@@ -276,11 +321,17 @@ func (r *RedisService) GetTTL(ctx context.Context, key string) (time.Duration, e
 
 // FlushAll clears all cache (use with caution!)
 func (r *RedisService) FlushAll(ctx context.Context) error {
+	if r == nil || r.client == nil {
+		return fmt.Errorf("redis is not configured")
+	}
 	return r.client.FlushAll(ctx).Err()
 }
 
 // Close closes redis connection
 func (r *RedisService) Close() error {
+	if r == nil || r.client == nil {
+		return nil
+	}
 	return r.client.Close()
 }
 
