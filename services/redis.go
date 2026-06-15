@@ -89,27 +89,57 @@ func (r *RedisService) Exists(key string) bool {
 
 // Increment increments a counter
 func (r *RedisService) Increment(key string) (int64, error) {
+	if r == nil || r.client == nil {
+		return 0, fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return 0, fmt.Errorf("key is required")
+	}
 	return r.client.Incr(r.ctx, key).Result()
 }
 
-// IncrementWithExpire atomically increments a counter and sets expiration if the key is new
+// IncrementWithExpire atomically increments a counter and ensures an expiration is set.
+// It uses PTTL to detect keys that lack a TTL (e.g. because an earlier EXPIRE failed)
+// and sets one regardless of the current counter value, preventing permanent keys.
 func (r *RedisService) IncrementWithExpire(key string, expiration time.Duration) (int64, error) {
+	if r == nil || r.client == nil {
+		return 0, fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return 0, fmt.Errorf("key is required")
+	}
+	if expiration <= 0 {
+		return 0, fmt.Errorf("expiration must be positive")
+	}
+
 	luaScript := `
 		local current = redis.call("incr", KEYS[1])
-		if tonumber(current) == 1 then
+		local ttl = redis.call("pttl", KEYS[1])
+		if ttl < 0 then
 			redis.call("pexpire", KEYS[1], ARGV[1])
 		end
 		return current
 	`
 	result, err := r.client.Eval(r.ctx, luaScript, []string{key}, expiration.Milliseconds()).Result()
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("redis increment with expire failed: %w", err)
 	}
-	return result.(int64), nil
+
+	count, ok := result.(int64)
+	if !ok {
+		return 0, fmt.Errorf("unexpected redis response type %T", result)
+	}
+	return count, nil
 }
 
 // Decrement decrements a counter
 func (r *RedisService) Decrement(key string) (int64, error) {
+	if r == nil || r.client == nil {
+		return 0, fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return 0, fmt.Errorf("key is required")
+	}
 	return r.client.Decr(r.ctx, key).Result()
 }
 
@@ -215,11 +245,26 @@ func (r *RedisService) GetList(key string, start, stop int64) ([]string, error) 
 
 // SetExpire sets expiration on existing key
 func (r *RedisService) SetExpire(key string, expiration time.Duration) error {
+	if r == nil || r.client == nil {
+		return fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return fmt.Errorf("key is required")
+	}
+	if expiration <= 0 {
+		return fmt.Errorf("expiration must be positive")
+	}
 	return r.client.Expire(r.ctx, key, expiration).Err()
 }
 
 // GetTTL gets remaining TTL
 func (r *RedisService) GetTTL(key string) (time.Duration, error) {
+	if r == nil || r.client == nil {
+		return 0, fmt.Errorf("redis is not configured")
+	}
+	if key == "" {
+		return 0, fmt.Errorf("key is required")
+	}
 	return r.client.TTL(r.ctx, key).Result()
 }
 
@@ -275,8 +320,20 @@ func (c *CacheService) InvalidateUserCache(userID uint) error {
 	return c.redis.Delete(key)
 }
 
-// RateLimitCheck checks rate limit for user
+// RateLimitCheck checks rate limit for user.
+// It atomically increments the counter and guarantees a TTL is present,
+// preventing keys from persisting forever if an earlier expiration failed.
 func (c *CacheService) RateLimitCheck(userID uint, limit int, window time.Duration) (bool, error) {
+	if c == nil || c.redis == nil {
+		return false, fmt.Errorf("cache service is not initialized")
+	}
+	if limit <= 0 {
+		return false, fmt.Errorf("limit must be positive")
+	}
+	if window <= 0 {
+		return false, fmt.Errorf("window must be positive")
+	}
+
 	key := fmt.Sprintf("ratelimit:user:%d", userID)
 
 	count, err := c.redis.IncrementWithExpire(key, window)
