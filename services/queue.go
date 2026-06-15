@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -22,10 +23,12 @@ const (
 	defaultQueueName     = "photobooth:jobs"
 )
 
-// Sentinel errors returned by QueueService when it is not fully initialized.
+// Sentinel errors returned by QueueService when it is not fully initialized or
+// receives invalid input.
 var (
 	ErrQueueNotConfigured = errors.New("queue is not configured")
 	ErrInvalidJobType     = errors.New("job type is required")
+	ErrInvalidTimeout     = errors.New("timeout must be non-negative")
 )
 
 type QueueJob struct {
@@ -50,8 +53,9 @@ type QueueService struct {
 }
 
 // NewQueueService creates a QueueService backed by the provided RedisService.
-// It never returns nil; if redisService is unavailable the service will return
-// errors on every operation, allowing callers to use it without nil checks.
+// It never returns nil; if redisService is unavailable or its underlying client
+// is nil, the returned service will return ErrQueueNotConfigured on every
+// operation, allowing callers to use it without nil checks.
 func NewQueueService(redisService *RedisService) *QueueService {
 	var client *redis.Client
 	if redisService != nil {
@@ -63,6 +67,8 @@ func NewQueueService(redisService *RedisService) *QueueService {
 	}
 }
 
+// Enqueue serializes the payload and pushes a job onto the queue.
+// It is safe to call on a nil *QueueService or when Redis is unavailable.
 func (q *QueueService) Enqueue(ctx context.Context, jobType string, payload interface{}) error {
 	if q == nil || q.client == nil {
 		return ErrQueueNotConfigured
@@ -79,12 +85,11 @@ func (q *QueueService) Enqueue(ctx context.Context, jobType string, payload inte
 		return fmt.Errorf("marshal payload: %w", err)
 	}
 
-	now := time.Now()
 	job := QueueJob{
-		ID:        fmt.Sprintf("%d", now.UnixNano()),
+		ID:        uuid.New().String(),
 		Type:      jobType,
 		Payload:   body,
-		CreatedAt: now,
+		CreatedAt: time.Now().UTC(),
 	}
 
 	jobBody, err := json.Marshal(job)
@@ -98,20 +103,34 @@ func (q *QueueService) Enqueue(ctx context.Context, jobType string, payload inte
 	return nil
 }
 
+// EnqueuePhotoProcess enqueues a photo processing job.
 func (q *QueueService) EnqueuePhotoProcess(ctx context.Context, photoID uint) error {
+	if photoID == 0 {
+		return errors.New("photo ID is required")
+	}
 	return q.Enqueue(ctx, JobPhotoProcess, PhotoProcessPayload{PhotoID: photoID})
 }
 
+// EnqueueAIAnalysis enqueues an AI analysis job.
 func (q *QueueService) EnqueueAIAnalysis(ctx context.Context, photoID uint) error {
+	if photoID == 0 {
+		return errors.New("photo ID is required")
+	}
 	return q.Enqueue(ctx, JobAIAnalysis, AIAnalysisPayload{PhotoID: photoID})
 }
 
+// Dequeue blocks until a job is available or the timeout expires.
+// It is safe to call on a nil *QueueService or when Redis is unavailable.
+// A timeout of zero returns immediately if the queue is empty.
 func (q *QueueService) Dequeue(ctx context.Context, timeout time.Duration) (*QueueJob, error) {
 	if q == nil || q.client == nil {
 		return nil, ErrQueueNotConfigured
 	}
 	if ctx == nil {
 		return nil, errors.New("context is required")
+	}
+	if timeout < 0 {
+		return nil, ErrInvalidTimeout
 	}
 
 	result, err := q.client.BRPop(ctx, timeout, q.queue).Result()
