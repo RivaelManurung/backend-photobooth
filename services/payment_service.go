@@ -28,7 +28,10 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 
 	// 1. Transaction for local state creation
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		pricing := calculateSubscriptionPrice(plan, billingPeriod)
+		pricing, err := calculateSubscriptionPrice(plan, billingPeriod)
+		if err != nil {
+			return err
+		}
 
 		// Create order
 		order = models.Order{
@@ -114,7 +117,7 @@ func (s *PaymentService) CreateSubscriptionOrder(user *models.User, plan, billin
 	return &order, qrisPayment, nil
 }
 
-func calculateSubscriptionPrice(plan, period string) map[string]float64 {
+func calculateSubscriptionPrice(plan, period string) (map[string]float64, error) {
 	prices := map[string]map[string]float64{
 		"basic": {
 			"monthly": 49000,
@@ -126,7 +129,15 @@ func calculateSubscriptionPrice(plan, period string) map[string]float64 {
 		},
 	}
 
-	amount := prices[plan][period]
+	planPrices, ok := prices[plan]
+	if !ok {
+		return nil, fmt.Errorf("invalid subscription plan: %s", plan)
+	}
+	amount, ok := planPrices[period]
+	if !ok {
+		return nil, fmt.Errorf("invalid billing period: %s", period)
+	}
+
 	tax := amount * 0.11 // 11% PPN
 	total := amount + tax
 
@@ -134,5 +145,5 @@ func calculateSubscriptionPrice(plan, period string) map[string]float64 {
 		"amount": amount,
 		"tax":    tax,
 		"total":  total,
-	}
+	}, nil
 }
