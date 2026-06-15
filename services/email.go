@@ -129,37 +129,36 @@ func (s *EmailService) sendEmail(to, subject, body string) error {
 		log.Printf("[email:log] to=%s subject=%q body=%s", to, subject, body)
 		return nil
 	case "smtp":
+		// Setup authentication
+		auth := smtp.PlainAuth(
+			"",
+			s.config.Email.SMTPUser,
+			s.config.Email.SMTPPassword,
+			s.config.Email.SMTPHost,
+		)
+
+		// Compose message
+		msg := []byte(fmt.Sprintf(
+			"From: %s <%s>\r\n"+
+				"To: %s\r\n"+
+				"Subject: %s\r\n"+
+				"MIME-Version: 1.0\r\n"+
+				"Content-Type: text/html; charset=UTF-8\r\n"+
+				"\r\n"+
+				"%s\r\n",
+			s.config.Email.FromName,
+			s.config.Email.FromEmail,
+			to,
+			subject,
+			body,
+		))
+
+		// Send email
+		addr := fmt.Sprintf("%s:%d", s.config.Email.SMTPHost, s.config.Email.SMTPPort)
+		return smtp.SendMail(addr, auth, s.config.Email.FromEmail, []string{to}, msg)
 	default:
 		return fmt.Errorf("unsupported email driver %q", s.config.Email.Driver)
 	}
-
-	// Setup authentication
-	auth := smtp.PlainAuth(
-		"",
-		s.config.Email.SMTPUser,
-		s.config.Email.SMTPPassword,
-		s.config.Email.SMTPHost,
-	)
-
-	// Compose message
-	msg := []byte(fmt.Sprintf(
-		"From: %s <%s>\r\n"+
-			"To: %s\r\n"+
-			"Subject: %s\r\n"+
-			"MIME-Version: 1.0\r\n"+
-			"Content-Type: text/html; charset=UTF-8\r\n"+
-			"\r\n"+
-			"%s\r\n",
-		s.config.Email.FromName,
-		s.config.Email.FromEmail,
-		to,
-		subject,
-		body,
-	))
-
-	// Send email
-	addr := fmt.Sprintf("%s:%d", s.config.Email.SMTPHost, s.config.Email.SMTPPort)
-	return smtp.SendMail(addr, auth, s.config.Email.FromEmail, []string{to}, msg)
 }
 
 // Helper function to format currency
