@@ -196,8 +196,16 @@ func (s *GoPayQRISService) CheckPaymentStatus(transactionID string) (string, err
 	return statusResponse.Status, nil
 }
 
-// VerifyCallback verifies callback signature from GoPay
+// VerifyCallback verifies callback signature from GoPay.
+// It returns false for nil service or nil callback to avoid panics.
 func (s *GoPayQRISService) VerifyCallback(callback *GoPayCallbackData) bool {
+	if s == nil {
+		return false
+	}
+	if callback == nil {
+		return false
+	}
+
 	// Generate expected signature
 	data := fmt.Sprintf("%s|%s|%.2f|%s",
 		callback.TransactionID,
