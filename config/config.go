@@ -143,8 +143,8 @@ func LoadConfig() *Config {
 			SSLMode:  getEnv("DB_SSLMODE", "disable"),
 		},
 		JWT: JWTConfig{
-			Secret:            getEnv("JWT_SECRET", "your-secret-key-change-in-production"),
-			AccessExpiration:  time.Hour * 24,
+			Secret:            getEnv("JWT_SECRET", "REPLACE_ME_IN_PRODUCTION"),
+			AccessExpiration:  15 * time.Minute,
 			RefreshExpiration: time.Hour * 24 * 7,
 		},
 		Storage: StorageConfig{
@@ -225,7 +225,7 @@ func LoadConfig() *Config {
 				log.Fatal("💥 FATAL: Wildcard CORS '*' is not allowed in production.")
 			}
 		}
-	} else if cfg.JWT.Secret == "your-secret-key-change-in-production" {
+	} else if cfg.JWT.Secret == "REPLACE_ME_IN_PRODUCTION" {
 		log.Println("⚠️  WARNING: Using default JWT_SECRET for development. Do not use in production!")
 	}
 
